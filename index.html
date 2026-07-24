@@ -29,6 +29,7 @@
   #video{
     position:fixed; inset:0; width:100%; height:100%;
     object-fit:cover; background:#000;
+    opacity:0;
   }
   #camera-mask{
     position:fixed; inset:0;
@@ -79,6 +80,13 @@
     box-shadow: 0 0 24px rgba(76,224,210,0.35);
   }
   .marker.active .dot{ background: var(--cyan); }
+  .marker .tile-img{
+    width:100%; height:100%; object-fit:cover;
+    border-radius:6px;
+    border:1px solid rgba(76,224,210,0.55);
+    box-shadow: 0 0 22px rgba(0,0,0,0.6);
+    display:block;
+  }
 
   /* ---------- HUD ---------- */
   #hud-top{
@@ -196,7 +204,7 @@
 
 <div id="start">
   <h1>Sphere Capture</h1>
-  <p>Move your phone to align each marker, and it will capture automatically. Best used outdoors or in a large room, held at arm's length, rotating slowly in place.</p>
+  <p>Move your phone to align each marker, and it will capture automatically. There's no live camera view — align using the markers, and each shot appears in place once captured. Best used outdoors or in a large room, held at arm's length, rotating slowly in place.</p>
   <button id="start-btn">Begin Capture</button>
   <div id="start-err"></div>
 </div>
@@ -262,6 +270,13 @@
 
   const TOTAL = targets.length;
   const ALIGN_THRESHOLD_DEG = 14;
+  const EASE = 0.18; // 0..1, higher = snappier/less smoothing
+
+  // size of each placed photo tile, derived from grid spacing so
+  // neighboring tiles overlap slightly and cover the gaps between markers
+  const TILE_OVERLAP = 1.25;
+  const TILE_W = Math.round(2 * RADIUS * Math.tan((360 / YAW_STEPS) / 2 * TILE_OVERLAP * Math.PI / 180));
+  const TILE_H = Math.round(2 * RADIUS * Math.tan(30 / 2 * TILE_OVERLAP * Math.PI / 180));
 
   // ---------- DOM refs ----------
   const world = document.getElementById('world');
@@ -297,8 +312,9 @@
 
   // ---------- Orientation state ----------
   let originYaw = null;      // yaw at start, so "yaw 0" = user's initial facing direction
-  let currentYaw = 0;
-  let currentPitch = 0;
+  let rawYaw = 0, rawPitch = 0;       // latest raw sensor reading
+  let currentYaw = 0, currentPitch = 0; // eased values actually used for rendering/alignment
+  let smoothInit = false;
   let activeTarget = null;
   let capturedCount = 0;
   let armed = false; // true once camera+sensors are live
@@ -306,6 +322,12 @@
   function angDist(a, b){
     let d = Math.abs(a - b) % 360;
     return d > 180 ? 360 - d : d;
+  }
+
+  // shortest-path lerp between two angles (handles the 0/360 wrap)
+  function lerpAngle(a, b, t){
+    const diff = ((b - a + 540) % 360) - 180;
+    return a + diff * t;
   }
 
   function handleOrientation(e){
@@ -322,11 +344,22 @@
     const pitch = e.beta || 0; // -180..180, ~0 = upright vertical, varies by hold angle
 
     if (originYaw === null) originYaw = heading;
-    currentYaw = ((heading - originYaw) + 360) % 360;
-    currentPitch = Math.max(-90, Math.min(90, pitch - 90 <= -180 ? pitch + 90 : pitch - 90));
+    rawYaw = ((heading - originYaw) + 360) % 360;
     // normalize pitch so 0 = phone held upright facing horizon
-    currentPitch = 90 - Math.abs(pitch);
-    if (pitch < 0) currentPitch = -currentPitch;
+    let p = 90 - Math.abs(pitch);
+    if (pitch < 0) p = -p;
+    rawPitch = Math.max(-90, Math.min(90, p));
+  }
+
+  // eases currentYaw/currentPitch toward the latest raw sensor reading
+  // every frame, independent of how often orientation events actually fire
+  function renderLoop(){
+    if (!smoothInit){
+      currentYaw = rawYaw; currentPitch = rawPitch; smoothInit = true;
+    } else {
+      currentYaw = ((lerpAngle(currentYaw, rawYaw, EASE) % 360) + 360) % 360;
+      currentPitch += (rawPitch - currentPitch) * EASE;
+    }
 
     headingVal.textContent = Math.round(currentYaw) + '°';
     pitchVal.textContent = Math.round(currentPitch) + '°';
@@ -336,7 +369,9 @@
       `rotateX(${currentPitch}deg) rotateY(${-currentYaw}deg)`;
 
     updateNearestTarget();
+    requestAnimationFrame(renderLoop);
   }
+  requestAnimationFrame(renderLoop);
 
   function updateNearestTarget(){
     let nearest = null, nearestDist = Infinity;
@@ -376,21 +411,40 @@
     setTimeout(() => { captureLock = false; }, 900); // debounce so it doesn't fire repeatedly
   }
 
+  function flashLiveView(){
+    // briefly reveal the camera feed as capture feedback, then hide it again —
+    // the live view otherwise stays hidden so alignment relies on the markers
+    video.style.transition = 'opacity .04s ease';
+    video.style.opacity = '1';
+    setTimeout(() => {
+      video.style.transition = 'opacity .5s ease';
+      video.style.opacity = '0';
+    }, 550);
+  }
+
   function doCapture(target){
     const w = video.videoWidth, h = video.videoHeight;
     if (!w || !h) return;
-    canvas.width = 160; canvas.height = 160 * (h/w);
+    canvas.width = 640; canvas.height = 640 * (h/w);
     const ctx = canvas.getContext('2d');
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
 
     target.done = true;
+    // replace the ring marker with the actual captured photo, placed in
+    // world space at the same position, sized to cover the grid spacing
+    target.el.style.width = TILE_W + 'px';
+    target.el.style.height = TILE_H + 'px';
+    target.el.style.margin = `${-TILE_H/2}px 0 0 ${-TILE_W/2}px`;
+    target.el.innerHTML = `<img class="tile-img" src="${dataUrl}">`;
     target.el.classList.remove('active');
-    target.el.classList.add('done');
+    target.el.classList.add('done', 'photo');
     // store metadata alongside the frame — in the full app this goes to IndexedDB
     target.capturedYaw = currentYaw;
     target.capturedPitch = currentPitch;
     target.dataUrl = dataUrl;
+
+    flashLiveView();
 
     capturedCount++;
     countChip.textContent = `${capturedCount} / ${TOTAL}`;
