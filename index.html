@@ -417,17 +417,10 @@
   // ---------- Start flow: camera + sensor permissions ----------
   async function begin(){
     startErr.textContent = '';
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' }, audio: false
-      });
-      video.srcObject = stream;
-    } catch (err){
-      startErr.textContent = 'Camera access failed: ' + err.message;
-      return;
-    }
 
-    // iOS 13+ requires an explicit permission prompt, triggered by user gesture
+    // iOS 13+ requires this to be called synchronously within the click
+    // gesture — must happen before any other await (like getUserMedia)
+    // or Safari no longer considers it a trusted user gesture.
     if (typeof DeviceOrientationEvent !== 'undefined' &&
         typeof DeviceOrientationEvent.requestPermission === 'function'){
       try {
@@ -440,6 +433,16 @@
         startErr.textContent = 'Motion permission error: ' + err.message;
         return;
       }
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' }, audio: false
+      });
+      video.srcObject = stream;
+    } catch (err){
+      startErr.textContent = 'Camera access failed: ' + err.message;
+      return;
     }
 
     window.addEventListener('deviceorientation', handleOrientation, true);
