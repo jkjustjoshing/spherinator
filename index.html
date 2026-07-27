@@ -38,54 +38,9 @@
   }
 
   /* ---------- 3D world ---------- */
-  #stage{
-    position:fixed; inset:0;
-    perspective: 900px;
-    perspective-origin: 50% 50%;
-    pointer-events:none;
-  }
-  #world{
-    position:absolute; top:50%; left:50%;
-    width:0; height:0;
-    transform-style: preserve-3d;
-    transform: rotateX(0deg) rotateY(0deg);
-    will-change: transform;
-  }
-  .marker{
-    position:absolute; top:0; left:0;
-    width:56px; height:56px; margin:-28px 0 0 -28px;
-    transform-style: preserve-3d;
-  }
-  .marker .ring{
-    width:100%; height:100%; border-radius:50%;
-    border:2px solid var(--amber-dim);
-    display:flex; align-items:center; justify-content:center;
-    background: rgba(255,178,56,0.06);
-    transition: border-color .15s ease, background .15s ease, transform .15s ease;
-  }
-  .marker .dot{
-    width:8px; height:8px; border-radius:50%;
-    background: var(--amber-dim);
-    transition: background .15s ease;
-  }
-  .marker.done .ring{
-    border-color: rgba(76,224,210,0.5);
-    background: rgba(76,224,210,0.08);
-  }
-  .marker.done .dot{ background: var(--cyan); }
-  .marker.active .ring{
-    border-color: var(--cyan);
-    background: rgba(76,224,210,0.14);
-    transform: scale(1.15);
-    box-shadow: 0 0 24px rgba(76,224,210,0.35);
-  }
-  .marker.active .dot{ background: var(--cyan); }
-  .marker .tile-img{
-    width:100%; height:100%; object-fit:cover;
-    border-radius:6px;
-    border:1px solid rgba(76,224,210,0.55);
-    box-shadow: 0 0 22px rgba(0,0,0,0.6);
-    display:block;
+  #scene-canvas{
+    position:fixed; inset:0; width:100%; height:100%;
+    pointer-events:none; display:block;
   }
 
   /* ---------- HUD ---------- */
@@ -212,7 +167,7 @@
 <video id="video" autoplay playsinline muted></video>
 <div id="camera-mask"></div>
 
-<div id="stage"><div id="world"></div></div>
+<canvas id="scene-canvas"></canvas>
 
 <div id="strip"></div>
 
@@ -247,9 +202,12 @@
   <button id="restart-btn">Capture Again</button>
 </div>
 
-<canvas id="canvas" style="display:none"></canvas>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.185.1/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
 
-<script>
 (function(){
   'use strict';
 
@@ -261,12 +219,12 @@
   const targets = [];
   ROWS.forEach(pitch => {
     for (let i = 0; i < YAW_STEPS; i++){
-      targets.push({ yaw: (360 / YAW_STEPS) * i, pitch, done:false, el:null });
+      targets.push({ yaw: (360 / YAW_STEPS) * i, pitch, done:false, sprite:null, tile:null });
     }
   });
   // zenith + nadir
-  targets.push({ yaw:0, pitch:85, done:false, el:null, pole:true });
-  targets.push({ yaw:0, pitch:-85, done:false, el:null, pole:true });
+  targets.push({ yaw:0, pitch:85, done:false, sprite:null, tile:null, pole:true });
+  targets.push({ yaw:0, pitch:-85, done:false, sprite:null, tile:null, pole:true });
 
   const TOTAL = targets.length;
   const ALIGN_THRESHOLD_DEG = 14;
@@ -279,9 +237,8 @@
   const TILE_H = Math.round(2 * RADIUS * Math.tan(30 / 2 * TILE_OVERLAP * Math.PI / 180));
 
   // ---------- DOM refs ----------
-  const world = document.getElementById('world');
   const video = document.getElementById('video');
-  const canvas = document.getElementById('canvas');
+  const sceneCanvas = document.getElementById('scene-canvas');
   const startScreen = document.getElementById('start');
   const startBtn = document.getElementById('start-btn');
   const startErr = document.getElementById('start-err');
@@ -296,16 +253,88 @@
   const doneBanner = document.getElementById('done-banner');
   const restartBtn = document.getElementById('restart-btn');
 
-  // ---------- Build marker DOM ----------
+  // ---------- three.js scene ----------
+  const renderer = new THREE.WebGLRenderer({ canvas: sceneCanvas, antialias: true, alpha: true });
+  renderer.setClearColor(0x000000, 0); // transparent so the (mostly hidden) video layer can show through
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 1, 2000);
+  camera.rotation.order = 'YXZ'; // yaw applied before pitch so tilting up/down never induces roll
+
+  function onResize(){
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
+  window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => setTimeout(onResize, 100));
+
+  let rafId = null;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    if (rafId) cancelAnimationFrame(rafId);
+  }, false);
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    rafId = requestAnimationFrame(renderLoop);
+  }, false);
+
+  // maps (yaw, pitch) to a point on a sphere of the given radius, using the
+  // same forward-facing convention as the camera (yaw=0,pitch=0 = straight ahead)
+  function sphericalPos(yawDeg, pitchDeg, radius){
+    const yaw = THREE.MathUtils.degToRad(yawDeg);
+    const pitch = THREE.MathUtils.degToRad(pitchDeg);
+    const cp = Math.cos(pitch);
+    return new THREE.Vector3(
+      radius * cp * Math.sin(yaw),
+      radius * Math.sin(pitch),
+      -radius * cp * Math.cos(yaw)
+    );
+  }
+
+  // orients an object as if the camera itself were standing at the origin
+  // looking outward at (yawDeg, pitchDeg) — so its front face points back at
+  // the origin. Deliberately not using lookAt(), which would point the front
+  // face away from the camera and degenerates near the poles.
+  function faceOrigin(object3D, yawDeg, pitchDeg){
+    object3D.rotation.order = 'YXZ';
+    object3D.rotation.y = -THREE.MathUtils.degToRad(yawDeg);
+    object3D.rotation.x = THREE.MathUtils.degToRad(pitchDeg);
+  }
+
+  // ---------- Marker sprites ----------
+  function makeMarkerTexture(color, active){
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.strokeStyle = color;
+    ctx.lineWidth = active ? 5 : 3;
+    ctx.globalAlpha = active ? 0.9 : 0.55;
+    ctx.beginPath(); ctx.arc(64, 64, 54, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.arc(64, 64, active ? 10 : 7, 0, Math.PI * 2); ctx.fill();
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  const markerTexNormal = makeMarkerTexture('#FFB238', false); // --amber
+  const markerTexActive = makeMarkerTexture('#4CE0D2', true);  // --cyan
+  const MARKER_SIZE = 56; // same numeric scale as the old CSS px, reused as world units
+
   targets.forEach(t => {
-    const m = document.createElement('div');
-    m.className = 'marker';
-    m.style.transform =
-      `rotateY(${t.yaw}deg) rotateX(${-t.pitch}deg) translateZ(${RADIUS}px)`;
-    m.innerHTML = '<div class="ring"><div class="dot"></div></div>';
-    world.appendChild(m);
-    t.el = m;
+    const mat = new THREE.SpriteMaterial({ map: markerTexNormal, transparent: true, depthWrite: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.copy(sphericalPos(t.yaw, t.pitch, RADIUS));
+    sprite.scale.set(MARKER_SIZE, MARKER_SIZE, 1);
+    scene.add(sprite);
+    t.sprite = sprite;
   });
+
+  // one plane geometry shared by every captured tile — only the texture differs
+  const tileGeom = new THREE.PlaneGeometry(TILE_W, TILE_H);
 
   countChip.textContent = `0 / ${TOTAL}`;
   capturedVal.textContent = `0 / ${TOTAL}`;
@@ -364,14 +393,16 @@
     headingVal.textContent = Math.round(currentYaw) + '°';
     pitchVal.textContent = Math.round(currentPitch) + '°';
 
-    // rotate world opposite to device turn so markers stay fixed in space
-    world.style.transform =
-      `rotateX(${currentPitch}deg) rotateY(${-currentYaw}deg)`;
+    // rotate the camera opposite to device turn so markers stay fixed in space —
+    // the camera's own FOV/frustum naturally hides anything behind the viewer
+    camera.rotation.y = -THREE.MathUtils.degToRad(currentYaw);
+    camera.rotation.x = THREE.MathUtils.degToRad(currentPitch);
 
     updateNearestTarget();
-    requestAnimationFrame(renderLoop);
+    renderer.render(scene, camera);
+    rafId = requestAnimationFrame(renderLoop);
   }
-  requestAnimationFrame(renderLoop);
+  rafId = requestAnimationFrame(renderLoop);
 
   function updateNearestTarget(){
     let nearest = null, nearestDist = Infinity;
@@ -383,9 +414,14 @@
       if (dist < nearestDist){ nearestDist = dist; nearest = t; }
     });
 
-    targets.forEach(t => t.el.classList.remove('active'));
+    targets.forEach(t => {
+      if (!t.sprite) return;
+      t.sprite.material.map = markerTexNormal;
+      t.sprite.scale.set(MARKER_SIZE, MARKER_SIZE, 1);
+    });
     if (nearest){
-      nearest.el.classList.add('active');
+      nearest.sprite.material.map = markerTexActive;
+      nearest.sprite.scale.set(MARKER_SIZE * 1.15, MARKER_SIZE * 1.15, 1);
       activeTarget = nearest;
       if (nearestDist <= ALIGN_THRESHOLD_DEG){
         shutter.classList.add('ready');
@@ -425,24 +461,33 @@
   function doCapture(target){
     const w = video.videoWidth, h = video.videoHeight;
     if (!w || !h) return;
-    canvas.width = 640; canvas.height = 640 * (h/w);
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+
+    // a fresh, private canvas per capture — CanvasTexture holds a live
+    // reference to its source canvas, so reusing one shared canvas across
+    // captures would risk a later shot corrupting an earlier tile's texture
+    const cap = document.createElement('canvas');
+    cap.width = 640; cap.height = Math.round(640 * (h/w));
+    cap.getContext('2d').drawImage(video, 0, 0, cap.width, cap.height);
 
     target.done = true;
+
     // replace the ring marker with the actual captured photo, placed in
     // world space at the same position, sized to cover the grid spacing
-    target.el.style.width = TILE_W + 'px';
-    target.el.style.height = TILE_H + 'px';
-    target.el.style.margin = `${-TILE_H/2}px 0 0 ${-TILE_W/2}px`;
-    target.el.innerHTML = `<img class="tile-img" src="${dataUrl}">`;
-    target.el.classList.remove('active');
-    target.el.classList.add('done', 'photo');
+    const texture = new THREE.CanvasTexture(cap);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const mesh = new THREE.Mesh(tileGeom, new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }));
+    mesh.position.copy(sphericalPos(target.yaw, target.pitch, RADIUS));
+    faceOrigin(mesh, target.yaw, target.pitch);
+    scene.add(mesh);
+    target.tile = mesh;
+
+    scene.remove(target.sprite);
+    target.sprite.material.dispose(); // per-instance material only — markerTexNormal/Active are shared, not disposed
+    target.sprite = null;
+
     // store metadata alongside the frame — in the full app this goes to IndexedDB
     target.capturedYaw = currentYaw;
     target.capturedPitch = currentPitch;
-    target.dataUrl = dataUrl;
 
     flashLiveView();
 
@@ -452,7 +497,7 @@
     progressFill.style.width = (100 * capturedCount / TOTAL) + '%';
 
     const img = document.createElement('img');
-    img.src = dataUrl;
+    img.src = cap.toDataURL('image/jpeg', 0.75); // safe: `cap` is private to this capture, never reused
     strip.appendChild(img);
 
     if (navigator.vibrate) navigator.vibrate(30);
