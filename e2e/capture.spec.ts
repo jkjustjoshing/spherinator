@@ -89,3 +89,28 @@ test('roll gate blocks capture until level', async ({ page }) => {
   await holdPose(page, 0, 0, 700);
   await expect(page.locator('#count-chip')).toHaveText('1 / 30');
 });
+
+test('preview stitch opens in the viewer with gap markers for missing frames', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+
+  // Capture only the horizon ring.
+  const equator = buildTargets(DEFAULT_GRID).filter((t) => t.pitch === 0);
+  for (const [i, t] of equator.entries()) {
+    await holdPose(page, t.yaw, t.pitch, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+
+  await page.click('#view-btn');
+  await expect(page.locator('#viewer-sheet')).toBeVisible();
+  await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
+  // Upper/lower rings and poles are missing → gap markers exist in the DOM.
+  await expect.poll(async () => page.locator('.gap-marker').count(), { timeout: 10_000 }).toBeGreaterThan(0);
+
+  await page.click('#viewer-close');
+  await expect(page.locator('#viewer-sheet')).toBeHidden();
+  expect(errors).toEqual([]);
+});

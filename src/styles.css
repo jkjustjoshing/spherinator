@@ -288,8 +288,12 @@ button {
 #shutter:active::after {
   inset: 10px;
 }
-#export-btn {
+.hud-actions {
   justify-self: start;
+  display: flex;
+  gap: 8px;
+}
+.chip-btn {
   font-size: 11px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -299,7 +303,7 @@ button {
   border-radius: 20px;
   padding: 8px 12px;
 }
-#export-btn:disabled {
+.chip-btn:disabled {
   opacity: 0.35;
 }
 
@@ -446,4 +450,54 @@ button {
   border: none;
   border-radius: 14px;
   padding: 6px 12px;
+}
+
+/* ---------- Viewer ---------- */
+#viewer-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  background: var(--ink);
+  display: none;
+}
+#viewer-sheet.show {
+  display: block;
+}
+#viewer {
+  position: absolute;
+  inset: 0;
+}
+#viewer-status {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 13px;
+  pointer-events: none;
+}
+#viewer-close {
+  position: absolute;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  z-index: 100;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 16px;
+}
+.gap-marker {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid var(--amber);
+  background: rgba(255, 178, 56, 0.25);
+  color: var(--amber);
+  font: 700 18px/32px var(--mono);
+  text-align: center;
+  cursor: pointer;
 }

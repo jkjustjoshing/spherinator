@@ -11,6 +11,9 @@ import { buildFixtureZip, fixtureName } from './fixture/export';
 import { DEG, angleBetween3 } from './math/quat';
 import { forwardOf, projectPinhole, rollOf, worldToCamera } from './math/orientation';
 import { setupPwa } from './pwa';
+import { encodeEquirect, stitchSessionPreview } from './stitch/preview/session';
+import { findGaps } from './stitch/gaps';
+import { type SphereViewer, openSphereViewer } from './viewer/viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -33,6 +36,12 @@ const els = {
   count: $('count-chip'),
   shutter: $<HTMLButtonElement>('shutter'),
   exportBtn: $<HTMLButtonElement>('export-btn'),
+  viewBtn: $<HTMLButtonElement>('view-btn'),
+  doneView: $<HTMLButtonElement>('done-view-btn'),
+  viewerSheet: $('viewer-sheet'),
+  viewer: $('viewer'),
+  viewerStatus: $('viewer-status'),
+  viewerClose: $<HTMLButtonElement>('viewer-close'),
   done: $('done-banner'),
   doneExport: $<HTMLButtonElement>('done-export-btn'),
   doneClose: $<HTMLButtonElement>('done-close-btn'),
@@ -101,7 +110,7 @@ async function requestMotionPermission(): Promise<void> {
 function frame() {
   requestAnimationFrame(frame);
   const pose = tracker.latest;
-  if (!armed || !pose) return;
+  if (!armed || !pose || viewing) return;
   const now = performance.now();
   const portrait = window.innerHeight >= window.innerWidth;
   const a = assess(pose, targets, session.capturedIds, now);
@@ -243,6 +252,7 @@ function updateCounts() {
   els.captured.textContent = `${n} / ${total}`;
   els.progress.style.width = `${(100 * n) / total}%`;
   els.exportBtn.disabled = n === 0;
+  els.viewBtn.disabled = n === 0;
   if (session.complete && !doneDismissed) setTimeout(() => els.done.classList.add('show'), 400);
 }
 
@@ -309,6 +319,70 @@ els.restart.addEventListener('click', () => {
   els.done.classList.remove('show');
   updateCounts();
 });
+
+// ---------- Preview stitch + viewer ----------
+let sphereViewer: SphereViewer | null = null;
+let panoUrl: string | null = null;
+let viewing = false;
+
+async function openViewer() {
+  if (viewing || session.frames.size === 0) return;
+  viewing = true;
+  els.done.classList.remove('show');
+  els.viewerSheet.classList.add('show');
+  els.viewerStatus.textContent = 'Stitching preview…';
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    const out = await stitchSessionPreview(session);
+    const gaps = findGaps(out, targets);
+    const blob = await encodeEquirect(out);
+    if (!viewing) return;
+    panoUrl = URL.createObjectURL(blob);
+    els.viewerStatus.textContent = '';
+    sphereViewer = await openSphereViewer(
+      els.viewer,
+      panoUrl,
+      gaps.map((g) => ({
+        id: g.target.id,
+        yaw: g.yaw,
+        pitch: g.pitch,
+        tooltip: `Gap: tap to retake the ${describeTarget(g.target)} frame`,
+      })),
+      (id) => {
+        const t = targets.find((x) => x.id === id);
+        if (!t) return;
+        if (session.frames.has(id) && !confirm(`Retake the ${describeTarget(t)} frame?`)) return;
+        session.remove(id);
+        doneDismissed = false;
+        updateCounts();
+        closeViewer();
+      },
+    );
+  } catch (err) {
+    els.viewerStatus.textContent = `Preview failed: ${String(err)}`;
+    console.error(err);
+  }
+}
+
+function describeTarget(t: Target): string {
+  if (t.pitch === 90) return 'straight-up';
+  if (t.pitch === -90) return 'straight-down';
+  const ring = t.pitch === 0 ? 'horizon' : t.pitch > 0 ? 'upper' : 'lower';
+  return `${ring} ${Math.round(t.yaw)}°`;
+}
+
+function closeViewer() {
+  viewing = false;
+  sphereViewer?.destroy();
+  sphereViewer = null;
+  if (panoUrl) URL.revokeObjectURL(panoUrl);
+  panoUrl = null;
+  els.viewerSheet.classList.remove('show');
+}
+
+els.viewBtn.addEventListener('click', () => void openViewer());
+els.doneView.addEventListener('click', () => void openViewer());
+els.viewerClose.addEventListener('click', closeViewer);
 
 // ---------- Start ----------
 async function begin() {

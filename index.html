@@ -65,14 +65,18 @@
       <div id="shutter-row">
         <div id="count-chip">0 / 0</div>
         <button id="shutter" type="button" aria-label="Capture"></button>
-        <button id="export-btn" type="button" disabled>Export</button>
+        <div class="hud-actions">
+          <button id="view-btn" class="chip-btn" type="button" disabled>View</button>
+          <button id="export-btn" class="chip-btn" type="button" disabled>Export</button>
+        </div>
       </div>
     </div>
 
     <div id="done-banner" class="sheet">
       <h2>Sphere complete</h2>
       <p>All targets captured. Export the session as a fixture zip for stitching.</p>
-      <button id="done-export-btn" type="button" class="primary">Export fixture</button>
+      <button id="done-view-btn" type="button" class="primary">View sphere</button>
+      <button id="done-export-btn" type="button">Export fixture</button>
       <button id="restart-btn" type="button">Capture again</button>
       <button id="done-close-btn" type="button">Back to camera</button>
     </div>
@@ -83,6 +87,12 @@
       <button id="share-btn" type="button" class="primary" hidden>Share / Save to Files</button>
       <button id="download-btn" type="button" hidden>Download zip</button>
       <button id="export-close-btn" type="button">Close</button>
+    </div>
+
+    <div id="viewer-sheet">
+      <div id="viewer"></div>
+      <div id="viewer-status"></div>
+      <button id="viewer-close" type="button" aria-label="Close viewer">✕</button>
     </div>
 
     <div id="rotate-warning">Rotate to portrait</div>
