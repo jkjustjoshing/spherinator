@@ -6,7 +6,7 @@ import type { SessionRecord } from '../storage/db';
 import { loadSession } from '../storage/persistence';
 import { openExport } from './export-sheet';
 import { openShare, shareInfoFor } from './share-sheet';
-import { type MenuItem, notify, openMenu, openRename } from './sheets';
+import { type MenuItem, notify, openConfirm, openMenu, openRename } from './sheets';
 
 export interface ActionHooks {
   /** Called after the record changed (rename, refine started, …). */
@@ -70,7 +70,13 @@ export async function deleteSession(app: App, rec: SessionRecord, hooks: Pick<Ac
   if (!store) return;
   const running = !!app.jobs.status(rec.id);
   const extra = running ? ' Its full-quality version is still being created; that will stop.' : '';
-  if (!confirm(`Delete “${displayName(rec)}”? This can't be undone.${extra}`)) return;
+  const ok = await openConfirm({
+    title: `Delete “${displayName(rec)}”?`,
+    message: `This can't be undone.${extra}`,
+    confirmLabel: 'Delete',
+    danger: true,
+  });
+  if (!ok) return;
   if (running) await app.jobs.cancel(rec.id);
   await store.deleteSession(rec.id);
   app.outputs.invalidate(rec.id);

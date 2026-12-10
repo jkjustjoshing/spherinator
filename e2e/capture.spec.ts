@@ -221,8 +221,8 @@ test('captures list on the home screen: view, rename, export, delete', async ({ 
   expect(JSON.parse(strFromU8(zip['poses.json']!)).frames).toHaveLength(2);
   await page.click('#export-close-btn');
 
-  page.once('dialog', (d) => void d.accept());
   await rowMenu(page, 'delete');
+  await page.click('#confirm-ok');
   await expect(row).toHaveCount(0);
   await expect(page.locator('#list-empty')).toBeVisible();
   expect(errors).toEqual([]);
@@ -341,11 +341,9 @@ test('deleting a capture stops its full-quality job', async ({ page }) => {
   await page.click('#confirm-ok');
   await page.click('#name-skip');
   await expect(page.locator('#session-list li .progress')).toBeVisible();
-  page.once('dialog', (d) => {
-    expect(d.message()).toContain('will stop');
-    void d.accept();
-  });
   await rowMenu(page, 'delete');
+  await expect(page.locator('#confirm-message')).toContainText('will stop');
+  await page.click('#confirm-ok');
   await expect(page.locator('#session-list li')).toHaveCount(0);
   await expect(page.locator('#list-empty')).toBeVisible();
   expect(errors).toEqual([]);

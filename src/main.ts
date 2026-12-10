@@ -139,14 +139,15 @@ for (const t of targets) {
   const m = document.createElement('div');
   m.className = 'marker';
   m.dataset.id = t.id;
-  m.addEventListener('click', () => onMarkerTap(t));
+  m.addEventListener('click', () => void onMarkerTap(t));
   els.markers.appendChild(m);
   markerEls.set(t.id, m);
 }
 
-function onMarkerTap(t: Target) {
+async function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
-  if (confirm('Retake this frame?')) {
+  if (await openConfirm({ title: 'Retake this frame?', confirmLabel: 'Retake' })) {
+    if (!session.frames.has(t.id)) return;
     session.remove(t.id);
     outputs.invalidate(session.id);
     persist(persistence?.removeFrame(t.id));
@@ -437,7 +438,16 @@ els.doneClose.addEventListener('click', () => {
   els.done.classList.remove('show');
 });
 els.restart.addEventListener('click', async () => {
-  if (session.frames.size && !session.complete && !confirm('Start a new sphere? This one stays saved in your spheres.')) return;
+  if (
+    session.frames.size &&
+    !session.complete &&
+    !(await openConfirm({
+      title: 'Start a new sphere?',
+      message: 'This one stays saved in your spheres.',
+      confirmLabel: 'Start new',
+    }))
+  )
+    return;
   await askName();
   finishSession(session);
   newSession();

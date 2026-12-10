@@ -14,7 +14,7 @@ import type { GeoFix, SessionRecord } from '../storage/db';
 import { type SphereViewer, openSphereViewer } from '../viewer/viewer';
 import { openSessionMenu, renameSession } from './actions';
 import { openShare, shareInfoFor } from './share-sheet';
-import { notify } from './sheets';
+import { notify, openConfirm } from './sheets';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -224,9 +224,10 @@ export class ViewerScreen {
         pitch: g.pitch,
         tooltip: live ? `Gap: tap to retake the ${name(g.id)} frame` : `Gap near the ${name(g.id)} frame`,
       })),
-      (id) => {
+      async (id) => {
         if (mode.kind !== 'live' || this.app.jobs.status(sess.id)) return;
-        if (sess.frames.has(id) && !confirm(`Retake the ${name(id)} frame?`)) return;
+        if (sess.frames.has(id) && !(await openConfirm({ title: `Retake the ${name(id)} frame?`, confirmLabel: 'Retake' })))
+          return;
         mode.onRetake(id);
         this.close();
         this.onLiveClose();
