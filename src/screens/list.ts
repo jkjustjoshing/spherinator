@@ -3,7 +3,7 @@ import type { App } from '../app/context';
 import { APP_URL } from '../config';
 import { canMakeFull, coverageText, displayName, formatBytes, formatDate, qualityOf } from '../app/names';
 import { ensurePlace } from '../app/places';
-import type { SessionRecord } from '../storage/db';
+import { type SessionRecord, isInstalledApp, requestPersistence } from '../storage/db';
 import { openSessionMenu, refineSession } from './actions';
 import { notify } from './sheets';
 
@@ -150,10 +150,16 @@ export class ListScreen {
 
   private async storageInfo() {
     const est = await navigator.storage?.estimate?.().catch(() => undefined);
-    const persisted = await navigator.storage?.persisted?.().catch(() => false);
-    $('storage-info').textContent = est
-      ? `${formatBytes(est.usage ?? 0)} used${persisted ? ' · persistent' : ' · may be evicted (install to Home Screen)'}`
-      : '';
+    const installed = isInstalledApp();
+    let persisted = (await navigator.storage?.persisted?.().catch(() => false)) ?? false;
+    // Installed apps get persistence without a prompt, but only once asked.
+    if (!persisted && installed) persisted = await requestPersistence();
+    const note = persisted
+      ? 'persistent'
+      : installed
+        ? 'may be cleared if storage runs low'
+        : 'may be evicted (install to Home Screen)';
+    $('storage-info').textContent = est ? `${formatBytes(est.usage ?? 0)} used · ${note}` : '';
   }
 
   private onClick(e: MouseEvent) {

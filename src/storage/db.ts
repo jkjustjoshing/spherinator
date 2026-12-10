@@ -111,6 +111,14 @@ export function openDb(): Promise<DB> {
 const stamp = { schemaVersion: SCHEMA_VERSION, appVersion: APP_VERSION };
 
 /** Ask the browser not to evict our data (best honored for installed PWAs). */
+/** Running as an installed app (Home Screen / PWA window) rather than a browser tab. */
+export function isInstalledApp(): boolean {
+  return (
+    (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches)
+  );
+}
+
 export async function requestPersistence(): Promise<boolean> {
   try {
     return (await navigator.storage?.persist?.()) ?? false;
