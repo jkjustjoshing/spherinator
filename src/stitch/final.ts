@@ -55,6 +55,7 @@ export async function renderRefined(
     focalPx: p.focalPx * focalScale,
     origin: refined.origins[k],
     floor: refined.floor,
+    eye: refined.eye,
   }));
   // Exposure compensation, then seam cutting (parallax / motion → one clean
   // seam instead of ghosts), both from previews with the refined geometry.
@@ -72,6 +73,7 @@ export async function renderRefined(
     quat: refined.quats[k]!,
     origin: refined.origins[k],
     floor: refined.floor,
+    eye: refined.eye,
     focalPx: videoFocalPx(f.width, f.height) * focalScale,
     gain: gains[k],
   }));

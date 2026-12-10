@@ -140,6 +140,7 @@ async function main() {
       }
       const poses = JSON.parse(readFileSync(join('fixtures', name, 'poses.json'), 'utf8')) as FixturePoses;
       if (r.refinedQuats) poses.frames.forEach((f, k) => (f.quat = r.refinedQuats![k]!));
+      if (r.refinedQuats) writeFileSync(join(outDir, 'poses.json'), JSON.stringify(r.refinedQuats));
       const metrics: Metrics = { ...r.metrics, ...(poseError(poses) ?? {}), options: opts };
       writeFileSync(join(outDir, 'metrics.json'), JSON.stringify(metrics, null, 2));
 

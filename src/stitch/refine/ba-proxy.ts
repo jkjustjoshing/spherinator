@@ -44,6 +44,13 @@ export interface ProxyOptions {
   priorFloorM?: number;
   priorTiltDeg?: number;
   priorYawDeg?: number;
+  /**
+   * Prior std-dev of the AVERAGE tilt correction over all frames (deg).
+   * Unlike pure rotation, the floor plane makes global tilt observable, and
+   * a misfit proxy (e.g. a low arched ceiling) can pull the whole sphere
+   * over by 10°+. Gravity is well measured, so the mean is pinned tightly.
+   */
+  priorMeanTiltDeg?: number;
   /** Prior std-dev of each lens-offset component (m). */
   priorOffsetM?: number;
   huberPx?: number;
@@ -102,7 +109,7 @@ export function bundleAdjustProxy(frames: ProxyFrame[], matches: BAMatch[], opts
   const nF = frames.length;
   const iO = 3 * nF;
   const iL = 3 * nF + 3; // log R
-  const iH = 3 * nF + 4;
+  const iH = 3 * nF + 4; // floor depth
   const useFloor = opts.floor ?? true;
   const nP = 3 * nF + 4 + (useFloor ? 1 : 0);
   const R0 = opts.radiusM ?? 3;
@@ -111,6 +118,7 @@ export function bundleAdjustProxy(frames: ProxyFrame[], matches: BAMatch[], opts
   const sH = opts.priorFloorM ?? 0.3;
   const sTilt = (opts.priorTiltDeg ?? 2) * DEG;
   const sYaw = (opts.priorYawDeg ?? 10) * DEG;
+  const sMean = (opts.priorMeanTiltDeg ?? 0.02) * DEG;
   const sO = opts.priorOffsetM ?? 0.3;
   const f = opts.focal;
   const dataW = f * f; // residual angles → pixels²
@@ -149,10 +157,14 @@ export function bundleAdjustProxy(frames: ProxyFrame[], matches: BAMatch[], opts
   };
   const priorCost = (qs: Quat[], o: Vec3, R: number, h: number | undefined): number => {
     let c = 0;
+    const mean = [0, 0];
     for (let k = 0; k < nF; k++) {
       const d = logQ(qmul(qs[k]!, sensorInv[k]!));
       c += (d[0] / sTilt) ** 2 + (d[1] / sTilt) ** 2 + (d[2] / sYaw) ** 2;
+      mean[0]! += d[0] / nF;
+      mean[1]! += d[1] / nF;
     }
+    c += (mean[0]! / sMean) ** 2 + (mean[1]! / sMean) ** 2;
     c += (o[0] ** 2 + o[1] ** 2 + o[2] ** 2) / sO ** 2;
     if (h !== undefined) c += ((h - h0) / sH) ** 2;
     c += (Math.log(R / R0) / sL) ** 2;
@@ -172,8 +184,8 @@ export function bundleAdjustProxy(frames: ProxyFrame[], matches: BAMatch[], opts
   for (; it < maxIt; it++) {
     const H = new Float64Array(nP * nP);
     const g = new Float64Array(nP);
-    const J = new Float64Array(3 * 11);
     const NC = 11;
+    const J = new Float64Array(3 * NC);
     for (let k = 0; k < matches.length; k++) {
       const m = matches[k]!;
       const qi = quats[m.i]!;
@@ -210,12 +222,22 @@ export function bundleAdjustProxy(frames: ProxyFrame[], matches: BAMatch[], opts
         }
       }
     }
+    const mean = [0, 0];
     for (let k = 0; k < nF; k++) {
       const d = logQ(qmul(quats[k]!, sensorInv[k]!));
       const sig = [sTilt, sTilt, sYaw];
       for (let a = 0; a < 3; a++) {
         H[(3 * k + a) * nP + 3 * k + a]! += 1 / sig[a]! ** 2;
         g[3 * k + a]! += d[a]! / sig[a]! ** 2;
+      }
+      mean[0]! += d[0] / nF;
+      mean[1]! += d[1] / nF;
+    }
+    // Mean-tilt prior: r_a = (1/n) Σ_k d_k[a]  →  ∂r/∂x_k[a] = 1/n.
+    for (let a = 0; a < 2; a++) {
+      for (let k = 0; k < nF; k++) {
+        g[3 * k + a]! += mean[a]! / (nF * sMean ** 2);
+        for (let l = 0; l < nF; l++) H[(3 * k + a) * nP + 3 * l + a]! += 1 / (nF * nF * sMean ** 2);
       }
     }
     for (let a = 0; a < 3; a++) {

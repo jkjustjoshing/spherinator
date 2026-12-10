@@ -36,6 +36,7 @@ export interface SeamFrame {
   /** See StitchFrame.origin / floor. */
   origin?: Vec3;
   floor?: number;
+  eye?: Vec3;
 }
 
 export interface SeamOptions {
@@ -369,13 +370,14 @@ export type SeamImageFrame = {
   gain?: [number, number, number];
   origin?: Vec3;
   floor?: number;
+  eye?: Vec3;
 };
 
 /** Downscale decoded frames to the small copies seam finding works on. */
 export function seamFrames(frames: SeamImageFrame[]): SeamFrame[] {
   return frames.map((f) => {
     const sp = smallPixels(f.image, 384);
-    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin, floor: f.floor };
+    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin, floor: f.floor, eye: f.eye };
   });
 }
 

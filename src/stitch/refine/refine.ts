@@ -22,6 +22,8 @@ export interface RefineResult {
   origins: Vec3[];
   /** Floor depth below the pivot in proxy units (undefined: sphere only). */
   floor?: number;
+  /** Output viewpoint: the average camera center (proxy units). */
+  eye?: Vec3;
   /** Lens offset from the pivot (camera frame, m), proxy radius and floor depth (m). */
   offset: Vec3;
   proxyRadiusM: number;
@@ -51,6 +53,8 @@ export interface RefineOptions {
   proxyRadiusM?: number;
   /** Model a floor plane in the proxy (default true). */
   floor?: boolean;
+  /** Draw the panorama from the average lens position (default) instead of the pivot. */
+  renderFromEye?: boolean;
   /** Minimum relative data-cost reduction to accept a lens offset. */
   parallaxMinGain?: number;
   /** Model the lens moving between shots (default true). */
@@ -89,6 +93,7 @@ export async function refinePoses(frames: RefineInputFrame[], opts: RefineOption
   let proxyRadiusM = Infinity;
   let floorM: number | undefined;
   let floor: number | undefined;
+  let eye: Vec3 | undefined;
   let parallaxCost: [number, number] | undefined;
   let origins: Vec3[] = frames.map(() => [0, 0, 0]);
   if ((opts.parallax ?? true) && matches.length) {
@@ -131,6 +136,9 @@ export async function refinePoses(frames: RefineInputFrame[], opts: RefineOption
         const c = qrotate(q, offset);
         return [c[0] / proxyRadiusM, c[1] / proxyRadiusM, c[2] / proxyRadiusM];
       });
+      const mean: Vec3 = [0, 0, 0];
+      for (const c of origins) for (let a = 0; a < 3; a++) mean[a]! += c[a]! / origins.length;
+      if (opts.renderFromEye ?? true) eye = mean;
     }
   }
   const t3 = performance.now();
@@ -139,6 +147,7 @@ export async function refinePoses(frames: RefineInputFrame[], opts: RefineOption
     focalPx,
     origins,
     floor,
+    eye,
     offset,
     proxyRadiusM,
     floorM,

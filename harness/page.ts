@@ -144,6 +144,7 @@ async function run(o: RunOptions) {
       f.quat = r.quats[k]!;
       f.origin = r.origins[k];
       f.floor = r.floor;
+      f.eye = r.eye;
       f.focalPx *= refinedFocalScale;
     });
     if (previews !== frames) previews.forEach((f) => f.image?.close());
@@ -187,6 +188,7 @@ async function run(o: RunOptions) {
         focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
         origin: frames[k]!.origin,
         floor: frames[k]!.floor,
+        eye: frames[k]!.eye,
       })),
     );
     if (small !== frames) small.forEach((f) => f.image?.close());
@@ -213,6 +215,7 @@ async function run(o: RunOptions) {
         gain: frames[k]!.gain,
         origin: frames[k]!.origin,
         floor: frames[k]!.floor,
+        eye: frames[k]!.eye,
       })),
       o.seamOpts,
     );

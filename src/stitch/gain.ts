@@ -22,6 +22,7 @@ export interface GainFrame {
   /** See StitchFrame.origin / floor. */
   origin?: Vec3;
   floor?: number;
+  eye?: Vec3;
 }
 
 export interface GainOptions {
@@ -131,13 +132,13 @@ export function smallPixels(img: ImageBitmap, longSide = 256): { pixels: Uint8Cl
 
 /** Compute gains for stitch frames from their (already decoded) images. */
 export function gainsForImages(
-  frames: { image: ImageBitmap; quat: Quat; focalPx: number; origin?: Vec3; floor?: number }[],
+  frames: { image: ImageBitmap; quat: Quat; focalPx: number; origin?: Vec3; floor?: number; eye?: Vec3 }[],
   opts?: GainOptions,
 ): Gain[] {
   return computeGains(
     frames.map((f) => {
       const sp = smallPixels(f.image);
-      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), origin: f.origin, floor: f.floor };
+      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), origin: f.origin, floor: f.floor, eye: f.eye };
     }),
     opts,
   );

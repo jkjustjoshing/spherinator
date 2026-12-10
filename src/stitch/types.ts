@@ -25,8 +25,9 @@ export interface StitchFrame {
    * shots; omit for a pure rotation. See src/stitch/proxy.ts.
    */
   origin?: Vec3;
-  /** Proxy floor depth (proxy units), same for every frame. See proxy.ts. */
+  /** Proxy floor depth and output viewpoint (proxy units), same for every frame. See proxy.ts. */
   floor?: number;
+  eye?: Vec3;
   /** Per-channel exposure gain (stage hook; identity until gain compensation lands). */
   gain?: [number, number, number];
 }
