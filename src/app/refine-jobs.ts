@@ -8,10 +8,18 @@ import { renderRefinedInWorker } from '../stitch/client';
 import type { Store } from '../storage/db';
 import type { CachedOutput, Outputs } from './outputs';
 
-const PHASE_LABEL = { matching: 'Matching features', stitching: 'Stitching full resolution', encoding: 'Encoding' };
+const PHASE_LABEL = {
+  matching: 'Lining up photos',
+  stitching: 'Blending at full resolution',
+  encoding: 'Saving',
+};
+
+export function isAbort(err: unknown): boolean {
+  return (err as Error | undefined)?.name === 'AbortError';
+}
 
 export interface JobStatus {
-  /** Short label, e.g. "Stitching full resolution… 42%". */
+  /** Short label, e.g. "Blending at full resolution… 42%". */
   text: string;
   /** 0..1 overall-ish progress for compact displays. */
   fraction: number;
@@ -19,7 +27,7 @@ export interface JobStatus {
 }
 
 export class RefineJobs extends EventTarget {
-  private jobs = new Map<string, { status: JobStatus; promise: Promise<CachedOutput> }>();
+  private jobs = new Map<string, { status: JobStatus; promise: Promise<CachedOutput>; abort: AbortController }>();
   private tail: Promise<unknown> = Promise.resolve();
 
   constructor(
@@ -46,14 +54,15 @@ export class RefineJobs extends EventTarget {
     const existing = this.jobs.get(sess.id);
     if (existing) return existing.promise;
     const job = {
-      status: { text: 'Waiting for another refinement…', fraction: 0, queued: true } as JobStatus,
+      status: { text: 'Waiting for another sphere to finish…', fraction: 0, queued: true } as JobStatus,
       promise: null as unknown as Promise<CachedOutput>,
+      abort: new AbortController(),
     };
     const set = (s: JobStatus) => {
       job.status = s;
       this.emit(sess.id);
     };
-    job.promise = this.tail.then(() => this.execute(sess, set));
+    job.promise = this.tail.then(() => this.execute(sess, set, job.abort.signal));
     this.tail = job.promise.catch(() => undefined);
     this.jobs.set(sess.id, job);
     this.emit(sess.id);
@@ -66,7 +75,16 @@ export class RefineJobs extends EventTarget {
     return job.promise;
   }
 
-  private async execute(sess: CaptureSession, set: (s: JobStatus) => void): Promise<CachedOutput> {
+  /** Stop a running or queued job (e.g. its capture is being deleted). Resolves once it has settled. */
+  async cancel(id: string): Promise<void> {
+    const job = this.jobs.get(id);
+    if (!job) return;
+    job.abort.abort(new DOMException('Cancelled', 'AbortError'));
+    await job.promise.catch(() => undefined);
+  }
+
+  private async execute(sess: CaptureSession, set: (s: JobStatus) => void, signal: AbortSignal): Promise<CachedOutput> {
+    signal.throwIfAborted();
     let lock: WakeLockSentinel | null = null;
     try {
       lock = (await navigator.wakeLock?.request('screen').catch(() => null)) ?? null;
@@ -77,10 +95,16 @@ export class RefineJobs extends EventTarget {
     try {
       set({ text: 'Starting…', fraction: 0, queued: false });
       const gaps = (await this.outputs.get(sess.id, 'preview'))?.gaps ?? [];
-      const r = await renderRefinedInWorker(sess, (phase, x) => {
-        const [a, w] = weight[phase];
-        set({ text: `${PHASE_LABEL[phase]}… ${Math.round(x * 100)}%`, fraction: a + w * x, queued: false });
-      });
+      const r = await renderRefinedInWorker(
+        sess,
+        (phase, x) => {
+          const [a, w] = weight[phase];
+          set({ text: `${PHASE_LABEL[phase]}… ${Math.round(x * 100)}%`, fraction: a + w * x, queued: false });
+        },
+        undefined,
+        signal,
+      );
+      signal.throwIfAborted();
       const saved = await this.outputs
         .save(sess.id, 'refined', r.blob, r.width, r.height, {
           ...r.metrics,

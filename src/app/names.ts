@@ -41,13 +41,25 @@ export function totalTargets(r: Pick<SessionRecord, 'grid'>): number {
   return r.grid.rings.reduce((n, x) => n + x.count, 0);
 }
 
-export type Badge = { kind: 'incomplete'; text: string } | { kind: 'preview' | 'refined'; text: string };
+/**
+ * 'preview' = only the quick sensor-pose stitch exists; 'full' = the
+ * generated full-quality (refined) sphere exists.
+ */
+export type Quality = 'preview' | 'full';
 
-export function badgeFor(r: Pick<SessionRecord, 'grid' | 'frameCount' | 'status'>): Badge {
+export function qualityOf(r: Pick<SessionRecord, 'status'>): Quality {
+  return r.status === 'stitched' ? 'full' : 'preview';
+}
+
+/** "12 of 30 photos" when the grid isn't fully covered, else null. */
+export function coverageText(r: Pick<SessionRecord, 'grid' | 'frameCount'>): string | null {
   const total = totalTargets(r);
-  if (r.status === 'stitched') return { kind: 'refined', text: 'Refined' };
-  if (r.frameCount < total) return { kind: 'incomplete', text: `Incomplete ${r.frameCount}/${total}` };
-  return { kind: 'preview', text: 'Preview' };
+  return r.frameCount < total ? `${r.frameCount} of ${total} photos` : null;
+}
+
+/** Full quality needs at least two photos to line up. */
+export function canMakeFull(r: Pick<SessionRecord, 'frameCount'>): boolean {
+  return r.frameCount > 1;
 }
 
 /** Apple Maps link: opens Maps on iOS, maps.apple.com elsewhere. */

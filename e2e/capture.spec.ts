@@ -81,12 +81,16 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
   await expect(page).toHaveURL(/#\/s\/[^/]+$/);
   await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('#viewer-title')).toHaveText('Mission District, San Francisco', { timeout: 10_000 });
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'preview');
+  await expect(page.locator('#refine-progress')).toBeVisible();
   await page.click('#viewer-close');
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.locator('#session-list li')).toHaveCount(1);
-  await expect(page.locator('#session-list li .badge')).toHaveText('Preview');
+  await expect(page.locator('#session-list li .state .chip')).toHaveText('Preview');
+  // Full quality starts by itself after a capture.
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
 
-  await rowMenu(page, 'export-fixture');
+  await rowMenu(page, 'export-raw-photos');
   await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
@@ -123,7 +127,7 @@ test('roll gate blocks capture until level', async ({ page }) => {
       await new Promise((r) => setTimeout(r, 16));
     }
   }, e);
-  await expect(page.locator('#status-line')).toHaveText(/Level the phone/);
+  await expect(page.locator('#status-line')).toHaveText(/Straighten your phone/);
   await expect(page.locator('#count-chip')).toHaveText('0 / 30');
 
   // Level it: captures.
@@ -167,8 +171,10 @@ test('captures list on the home screen: view, rename, export, delete', async ({ 
   await expect(page).toHaveURL(/#\/$/);
   const row = page.locator('#session-list li');
   await expect(row).toHaveCount(1);
-  await expect(row.locator('.badge')).toHaveText('Incomplete 2/30');
-  await expect(row.locator('.size')).toHaveText(/\d+ KB|MB/);
+  await expect(row.locator('.state .chip')).toHaveText('Preview');
+  await expect(row.locator('.detail')).toHaveText('2 of 30 photos');
+  // Not refined (reload skipped the automatic start): offer it on the row.
+  await expect(row.locator('[data-act=make-full]')).toBeVisible();
   // Default name is the reverse-geocoded place.
   await expect(row.locator('.name')).toHaveText('Mission District, San Francisco');
   await expect(row.locator('.thumb img')).toBeVisible({ timeout: 10_000 });
@@ -188,7 +194,7 @@ test('captures list on the home screen: view, rename, export, delete', async ({ 
   await expect(row.locator('.name')).toHaveText('Rooftop test');
   await page.reload();
   await expect(row.locator('.name')).toHaveText('Rooftop test');
-  await expect(row.locator('.where')).toHaveText('Mission District, San Francisco');
+  await expect(row.locator('.sub')).toContainText('Mission District, San Francisco');
 
   // Rename from the viewer title.
   await row.locator('.row-main').click();
@@ -199,7 +205,7 @@ test('captures list on the home screen: view, rename, export, delete', async ({ 
   await page.click('#viewer-close');
   await expect(row.locator('.name')).toHaveText('Mission District, San Francisco');
 
-  await rowMenu(page, 'export-fixture');
+  await rowMenu(page, 'export-raw-photos');
   await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
   const zip = unzipSync(new Uint8Array(readFileSync(await download.path())));
@@ -238,8 +244,11 @@ test('refine renders a full-resolution sphere with GPano metadata', async ({ pag
 
   await page.click('#view-btn');
   await expect(page.locator('#viewer-badge')).toHaveText('Preview', { timeout: 30_000 });
+  await expect(page.locator('#viewer-quality')).toBeVisible();
   await page.click('#refine-btn');
-  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 240_000 });
+  await expect(page.locator('#refine-progress')).toBeVisible();
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'full', { timeout: 240_000 });
+  await expect(page.locator('#viewer-quality')).toBeHidden();
   await expect(page.locator('#share-pano-btn')).toBeVisible();
 
   // Desktop Chromium can't share files → download from the share sheet.
@@ -258,7 +267,7 @@ test('refine renders a full-resolution sphere with GPano metadata', async ({ pag
   // Reopening uses the stored refined render.
   await page.click('#viewer-close');
   await page.click('#view-btn');
-  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 30_000 });
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'full', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 
@@ -275,7 +284,7 @@ test('app shell works offline after first load (service worker)', async ({ page,
   await context.setOffline(true);
   await page.reload();
   await expect(page.locator('#capture-fab')).toBeVisible();
-  await expect(page.locator('.list-header h1')).toHaveText('Spherinator');
+  await expect(page.locator('.list-header h1')).toHaveText('Your spheres');
   await context.setOffline(false);
 });
 
@@ -292,12 +301,33 @@ test('share from the list refines first, then offers the file', async ({ page })
   await rowMenu(page, 'rename');
   await page.fill('#rename-input', 'Two frames');
   await page.press('#rename-input', 'Enter');
+  // Leaving the camera already started full quality; Share waits for it.
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
   await rowMenu(page, 'share-sphere');
-  await expect(page.locator('#share-status')).toContainText('Refining', { timeout: 10_000 });
+  await expect(page.locator('#share-status')).toContainText('full-quality sphere first', { timeout: 10_000 });
   await expect(page.locator('#share-download-btn')).toBeVisible({ timeout: 240_000 });
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-download-btn')]);
   expect(download.suggestedFilename()).toMatch(/^two-frames-\d{8}-\d{4}\.jpg$/);
   await page.click('#share-close-btn');
-  await expect(page.locator('#session-list li .badge')).toHaveText('Refined');
+  await expect(page.locator('#session-list li .state .chip')).toHaveText('Full quality');
+  await expect(page.locator('#session-list li[data-quality=full]')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('deleting a capture stops its full-quality job', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await startCapture(page);
+  await captureYaws(page, [0, 30]);
+  page.once('dialog', (d) => void d.accept());
+  await page.click('#capture-exit');
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
+  page.once('dialog', (d) => {
+    expect(d.message()).toContain('will stop');
+    void d.accept();
+  });
+  await rowMenu(page, 'delete');
+  await expect(page.locator('#session-list li')).toHaveCount(0);
+  await expect(page.locator('#list-empty')).toBeVisible();
   expect(errors).toEqual([]);
 });

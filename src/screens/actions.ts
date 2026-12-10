@@ -1,6 +1,7 @@
 /** Per-capture actions, shared by the list row menu and the viewer's ⋯ menu. */
 import type { App } from '../app/context';
-import { displayName, mapsUrl } from '../app/names';
+import { canMakeFull, displayName, mapsUrl, qualityOf } from '../app/names';
+import { isAbort } from '../app/refine-jobs';
 import type { SessionRecord } from '../storage/db';
 import { loadSession } from '../storage/persistence';
 import { openExport } from './export-sheet';
@@ -33,12 +34,14 @@ export async function refineSession(app: App, rec: SessionRecord, hooks: Pick<Ac
   const store = app.store();
   const loaded = store && (await loadSession(store, rec.id));
   if (!loaded) return notify('Capture not found');
-  if (app.jobs.busy && !app.jobs.status(rec.id)) notify('Queued after the current refinement');
+  if (app.jobs.busy && !app.jobs.status(rec.id)) notify('Queued: another sphere is being finished first');
   app.jobs.run(loaded.session).then(
     () => hooks.changed(),
     (err: unknown) => {
-      console.error(err);
-      notify(`Refinement failed: ${String(err)}`, 6000);
+      if (!isAbort(err)) {
+        console.error(err);
+        notify(`Couldn't create the full-quality sphere: ${String(err)}`, 6000);
+      }
       hooks.changed();
     },
   );
@@ -65,8 +68,10 @@ export async function exportSession(app: App, rec: SessionRecord): Promise<void>
 export async function deleteSession(app: App, rec: SessionRecord, hooks: Pick<ActionHooks, 'deleted'>): Promise<void> {
   const store = app.store();
   if (!store) return;
-  if (app.jobs.status(rec.id)) return notify('Wait for refinement to finish before deleting');
-  if (!confirm(`Delete “${displayName(rec)}”? This cannot be undone.`)) return;
+  const running = !!app.jobs.status(rec.id);
+  const extra = running ? ' Its full-quality version is still being created; that will stop.' : '';
+  if (!confirm(`Delete “${displayName(rec)}”? This can't be undone.${extra}`)) return;
+  if (running) await app.jobs.cancel(rec.id);
   await store.deleteSession(rec.id);
   app.outputs.invalidate(rec.id);
   hooks.deleted();
@@ -84,12 +89,12 @@ export function openSessionMenu(app: App, rec: SessionRecord, hooks: ActionHooks
     { key: 'rename', label: 'Rename', act: () => void renameSession(app, rec, hooks) },
     { key: 'share', label: 'Share sphere', act: () => void shareSession(app, rec) },
   ];
-  if (rec.status !== 'stitched' && !app.jobs.status(rec.id) && rec.frameCount > 1) {
-    items.push({ key: 'refine', label: 'Refine', act: () => void refineSession(app, rec, hooks) });
+  if (qualityOf(rec) === 'preview' && !app.jobs.status(rec.id) && canMakeFull(rec)) {
+    items.push({ key: 'refine', label: 'Make full quality', act: () => void refineSession(app, rec, hooks) });
   }
   if (rec.location) items.push({ key: 'maps', label: 'Open in Maps', act: () => openInMaps(rec) });
   items.push(
-    { key: 'export', label: 'Export fixture', secondary: true, act: () => void exportSession(app, rec) },
+    { key: 'export', label: 'Export raw photos', secondary: true, act: () => void exportSession(app, rec) },
     { key: 'delete', label: 'Delete', danger: true, act: () => void deleteSession(app, rec, hooks) },
   );
   openMenu(

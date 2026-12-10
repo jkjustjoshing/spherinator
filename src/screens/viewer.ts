@@ -7,6 +7,7 @@ import type { Target } from '../capture/grid';
 import type { CaptureSession } from '../capture/session';
 import type { App } from '../app/context';
 import { displayName } from '../app/names';
+import { isAbort } from '../app/refine-jobs';
 import type { CachedOutput, StoredGap } from '../app/outputs';
 import { ensurePlace } from '../app/places';
 import type { GeoFix, SessionRecord } from '../storage/db';
@@ -41,12 +42,16 @@ export class ViewerScreen {
     viewer: $('viewer'),
     status: $('viewer-status'),
     close: $<HTMLButtonElement>('viewer-close'),
-    badge: $('viewer-badge'),
-    refine: $<HTMLButtonElement>('refine-btn'),
-    share: $<HTMLButtonElement>('share-pano-btn'),
-    more: $<HTMLButtonElement>('viewer-more'),
     title: $<HTMLButtonElement>('viewer-title'),
+    more: $<HTMLButtonElement>('viewer-more'),
+    quality: $('viewer-quality'),
+    badge: $('viewer-badge'),
+    qualityText: $('quality-text'),
+    refine: $<HTMLButtonElement>('refine-btn'),
+    progress: $('refine-progress'),
+    progressBar: $('refine-progress').querySelector<HTMLElement>('.progress-bar > span')!,
     refineStatus: $('refine-status'),
+    share: $<HTMLButtonElement>('share-pano-btn'),
   };
 
   constructor(
@@ -109,14 +114,15 @@ export class ViewerScreen {
     e.sheet.classList.add('show');
     e.sheet.classList.toggle('stored', stored);
     e.close.textContent = stored ? '←' : '✕';
-    e.close.setAttribute('aria-label', stored ? 'Back to captures' : 'Close viewer');
-    e.title.hidden = !stored;
+    e.close.setAttribute('aria-label', stored ? 'Back to your spheres' : 'Back to the camera');
+    e.title.disabled = !stored;
+    e.title.setAttribute('aria-label', stored ? 'Rename' : 'Sphere so far');
     e.more.hidden = !stored;
-    e.refine.hidden = true;
+    e.quality.hidden = true;
     e.share.hidden = true;
-    e.badge.textContent = '';
     if (stored) this.setTitle(mode.record);
-    e.status.textContent = 'Stitching preview…';
+    else e.title.textContent = 'Your sphere so far';
+    e.status.textContent = 'Building the preview…';
     void this.onJobChange();
     if (stored) void this.fillPlace(mode.record);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -125,6 +131,8 @@ export class ViewerScreen {
       const use = refined ?? (await this.app.outputs.ensurePreview(sess));
       if (my !== this.token) return;
       await this.show(use, refined ? 'refined' : 'preview', my);
+      // Full quality may have finished while the preview was loading.
+      if (!refined && my === this.token) await this.onJobChange();
     } catch (err) {
       if (my === this.token) e.status.textContent = `Preview failed: ${String(err)}`;
       console.error(err);
@@ -141,7 +149,7 @@ export class ViewerScreen {
     if (this.panoUrl) URL.revokeObjectURL(this.panoUrl);
     this.panoUrl = null;
     this.els.sheet.classList.remove('show');
-    this.els.refineStatus.hidden = true;
+    this.els.quality.hidden = true;
   }
 
   private setTitle(rec: SessionRecord) {
@@ -167,16 +175,30 @@ export class ViewerScreen {
     this.updateButtons();
   }
 
+  /**
+   * Preview → quality card explaining it's a quick preview, with "Make full
+   * quality" (or progress while that runs). Full quality → card hidden.
+   */
   private updateButtons() {
     const e = this.els;
     const sess = this.sess;
     if (!sess || !this.shownKind) return;
-    const running = !!this.app.jobs.status(sess.id);
-    e.badge.textContent = this.shownKind === 'refined' ? 'Refined' : 'Preview';
-    e.refine.hidden = this.shownKind === 'refined' || sess.frames.size < 2;
-    e.refine.disabled = running;
-    // Stored: Share always (refines first if needed). Live: only once refined.
-    e.share.hidden = this.mode?.kind === 'live' && this.shownKind !== 'refined';
+    const job = this.app.jobs.status(sess.id);
+    const full = this.shownKind === 'refined';
+    e.sheet.dataset.quality = full ? 'full' : 'preview';
+    e.badge.textContent = full ? 'Full quality' : 'Preview';
+    e.badge.className = `chip ${full ? 'full' : 'preview'}`;
+    e.quality.hidden = full || sess.frames.size < 2;
+    e.refine.hidden = !!job;
+    e.progress.hidden = !job;
+    e.qualityText.textContent = job
+      ? 'Creating the full-quality sphere.'
+      : 'Quick preview. Full quality fixes seams and sharpens detail.';
+    if (job) {
+      e.progressBar.style.width = `${Math.round(job.fraction * 100)}%`;
+      e.refineStatus.textContent = job.queued ? job.text : `${job.text} Keep the app open.`;
+    }
+    e.share.hidden = false;
   }
 
   private async show(out: CachedOutput, kind: 'preview' | 'refined', my: number) {
@@ -217,18 +239,10 @@ export class ViewerScreen {
   private async onJobChange() {
     const sess = this.sess;
     if (!sess) return;
-    const s = this.app.jobs.status(sess.id);
-    const st = this.els.refineStatus;
-    if (s) {
-      st.hidden = false;
-      st.textContent = s.queued ? s.text : `${s.text} · keep the app open`;
-    } else {
-      st.hidden = true;
-      if (this.shownKind === 'preview') {
-        const refined = await this.app.outputs.get(sess.id, 'refined');
-        if (refined && this.sess === sess) await this.show(refined, 'refined', this.token);
-        await this.reloadRecord();
-      }
+    if (!this.app.jobs.status(sess.id) && this.shownKind === 'preview') {
+      const refined = await this.app.outputs.get(sess.id, 'refined');
+      if (refined && this.sess === sess) await this.show(refined, 'refined', this.token);
+      await this.reloadRecord();
     }
     this.updateButtons();
   }
@@ -237,8 +251,9 @@ export class ViewerScreen {
     const sess = this.sess;
     if (!sess) return;
     this.app.jobs.run(sess).catch((err: unknown) => {
+      if (isAbort(err)) return;
       console.error(err);
-      notify(`Refinement failed: ${String(err)}`, 8000);
+      notify(`Couldn't create the full-quality sphere: ${String(err)}`, 8000);
     });
   }
 

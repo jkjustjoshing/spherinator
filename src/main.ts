@@ -17,7 +17,7 @@ import type { App } from './app/context';
 import { GeoWatcher } from './app/geo';
 import { Outputs } from './app/outputs';
 import { ensurePlace } from './app/places';
-import { RefineJobs } from './app/refine-jobs';
+import { RefineJobs, isAbort } from './app/refine-jobs';
 import { type Route, Router } from './app/router';
 import { closeExport, initExportSheet, openExport } from './screens/export-sheet';
 import { ListScreen } from './screens/list';
@@ -240,21 +240,21 @@ function render(pose: PoseSample, a: Assessment) {
 function statusText(a: Assessment, pose: PoseSample): string {
   if (notice && performance.now() < notice.until) return notice.text;
   if (busy) return 'Saving…';
-  if (window.innerHeight < window.innerWidth) return 'Hold the phone in portrait';
+  if (window.innerHeight < window.innerWidth) return 'Hold your phone upright';
   switch (a.status) {
     case 'complete':
-      return 'All targets captured';
+      return 'All photos taken!';
     case 'level':
-      return 'Level the phone (see the horizon line)';
+      return 'Straighten your phone to match the line';
     case 'steady':
       return 'Hold still…';
     case 'fire':
-      return 'Capturing…';
+      return 'Taking photo…';
     case 'search':
-      if (pose.speedDegPerSec > 60) return 'Slow down a little';
+      if (pose.speedDegPerSec > 60) return 'A little slower';
       if (a.guided?.pitch === 90) return 'Point the camera straight up';
       if (a.guided?.pitch === -90) return 'Point the camera straight down';
-      return 'Turn to the highlighted marker';
+      return 'Turn to the highlighted circle';
   }
 }
 
@@ -360,14 +360,31 @@ els.doneClose.addEventListener('click', () => {
   els.done.classList.remove('show');
 });
 els.restart.addEventListener('click', () => {
-  if (session.frames.size && !session.complete && !confirm('Start a new capture? This one stays saved in your captures.')) return;
-  void flushWrites().then(() => lookUpPlace(session.id));
+  if (session.frames.size && !session.complete && !confirm('Start a new sphere? This one stays saved in your spheres.')) return;
+  finishSession(session);
   newSession();
   tracker.reset();
   doneDismissed = false;
   els.done.classList.remove('show');
   updateCounts();
 });
+
+/**
+ * After a capture: look up its place name, then start creating the
+ * full-quality sphere. That's the default next step for every capture.
+ */
+function finishSession(sess: CaptureSession) {
+  if (!sess.frames.size) return;
+  void flushWrites().then(() => {
+    lookUpPlace(sess.id);
+    if (sess.frames.size < 2 || !store) return;
+    jobs.run(sess).catch((err: unknown) => {
+      if (isAbort(err)) return;
+      console.error(err);
+      notify(`Couldn't create the full-quality sphere: ${String(err)}`, 6000);
+    });
+  });
+}
 
 /** Reverse-geocode a just-finished capture while we're likely still online. */
 function lookUpPlace(id: string) {
@@ -417,16 +434,13 @@ function leaveCapture() {
   els.done.classList.remove('show');
   closeExport();
   document.body.classList.remove('capture-armed');
-  if (session.frames.size) {
-    const id = session.id;
-    void flushWrites().then(() => lookUpPlace(id));
-  }
+  finishSession(session);
 }
 
 function exitCapture() {
   const n = session.frames.size;
   if (n > 0 && !session.complete) {
-    const msg = `Leave this capture? The ${n} of ${targets.length} frames taken are saved and viewable, but the capture can't be resumed.`;
+    const msg = `Leave now? Your ${n} of ${targets.length} photos are saved and you can view them, but you can't add more later.`;
     if (!confirm(msg)) return;
   }
   router.back();
@@ -498,6 +512,14 @@ async function openStored(id: string) {
     return;
   }
   await viewer.open(loaded.session, { kind: 'stored', record: loaded.record });
+}
+
+// ?debug shows raw pose readouts and the raw-photo export in the capture HUD.
+if (new URLSearchParams(location.search).has('debug')) {
+  document.body.classList.add('debug');
+  $('hud-debug').hidden = false;
+  els.exportBtn.hidden = false;
+  els.doneExport.hidden = false;
 }
 
 updateCounts();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_GRID } from '../capture/grid';
-import { badgeFor, displayName, fileSlug, formatDate, mapsUrl } from './names';
+import { coverageText, displayName, fileSlug, formatDate, mapsUrl, qualityOf } from './names';
 
 const t = new Date(2026, 11, 10, 15, 42).getTime();
 
@@ -20,14 +20,15 @@ describe('fileSlug', () => {
   });
 });
 
-describe('badgeFor', () => {
-  it('flags incomplete, preview and refined captures', () => {
-    expect(badgeFor({ grid: DEFAULT_GRID, frameCount: 12, status: 'capturing' })).toEqual({
-      kind: 'incomplete',
-      text: 'Incomplete 12/30',
-    });
-    expect(badgeFor({ grid: DEFAULT_GRID, frameCount: 30, status: 'captured' }).kind).toBe('preview');
-    expect(badgeFor({ grid: DEFAULT_GRID, frameCount: 30, status: 'stitched' }).kind).toBe('refined');
+describe('quality and coverage', () => {
+  it('is preview until refined', () => {
+    expect(qualityOf({ status: 'capturing' })).toBe('preview');
+    expect(qualityOf({ status: 'captured' })).toBe('preview');
+    expect(qualityOf({ status: 'stitched' })).toBe('full');
+  });
+  it('describes missing photos', () => {
+    expect(coverageText({ grid: DEFAULT_GRID, frameCount: 12 })).toBe('12 of 30 photos');
+    expect(coverageText({ grid: DEFAULT_GRID, frameCount: 30 })).toBeNull();
   });
 });
 

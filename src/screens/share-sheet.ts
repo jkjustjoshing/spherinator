@@ -48,7 +48,7 @@ export async function openShare(app: App, sess: CaptureSession, info: ShareInfo)
   dl.hidden = true;
   bar.hidden = true;
   $('share-sheet').classList.add('show');
-  status.textContent = 'Preparing…';
+  status.textContent = 'Getting it ready…';
   try {
     let refined = await app.outputs.get(sess.id, 'refined');
     if (!refined) {
@@ -56,7 +56,9 @@ export async function openShare(app: App, sess: CaptureSession, info: ShareInfo)
       const show = () => {
         const s = app.jobs.status(sess.id);
         if (!s || my !== token) return;
-        status.textContent = `Refining before sharing. ${s.text} Keep the app open.`;
+        status.textContent = s.queued
+          ? 'Creating the full-quality sphere first. Waiting for another sphere to finish…'
+          : `Creating the full-quality sphere first (${Math.round(s.fraction * 100)}%). Keep the app open.`;
         (bar.firstElementChild as HTMLElement).style.width = `${Math.round(s.fraction * 100)}%`;
       };
       app.jobs.addEventListener('change', show);
@@ -75,14 +77,15 @@ export async function openShare(app: App, sess: CaptureSession, info: ShareInfo)
     });
     if (my !== token) return;
     file = new File([bytes as Uint8Array<ArrayBuffer>], `${fileSlug(info)}.jpg`, { type: 'image/jpeg' });
-    status.textContent = `Ready: ${file.name} (${(file.size / 1e6).toFixed(1)} MB)`;
+    status.textContent = `Ready to share (${(file.size / 1e6).toFixed(1)} MB).`;
     go.hidden = !(navigator.canShare?.({ files: [file] }) ?? false);
     dl.hidden = false;
   } catch (err) {
-    console.error(err);
+    if ((err as Error).name !== 'AbortError') console.error(err);
     if (my === token) {
       bar.hidden = true;
-      status.textContent = `Couldn't prepare the sphere: ${String(err)}`;
+      status.textContent =
+        (err as Error).name === 'AbortError' ? 'Cancelled.' : `Couldn't prepare the sphere: ${String(err)}`;
     }
   }
 }

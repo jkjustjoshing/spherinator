@@ -1,9 +1,9 @@
 /** Home screen (#/): every stored capture, newest first, plus the Capture button. */
 import type { App } from '../app/context';
-import { badgeFor, displayName, formatBytes, formatDate } from '../app/names';
+import { canMakeFull, coverageText, displayName, formatBytes, formatDate, qualityOf } from '../app/names';
 import { ensurePlace } from '../app/places';
 import type { SessionRecord } from '../storage/db';
-import { openSessionMenu } from './actions';
+import { openSessionMenu, refineSession } from './actions';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -44,13 +44,15 @@ export class ListScreen {
         <span class="thumb"><img alt="" hidden /></span>
         <span class="meta">
           <b class="name"></b>
-          <span class="when"></span>
-          <span class="where"></span>
-          <span class="info"><em class="badge"></em><span class="size"></span></span>
-          <span class="progress" hidden><span class="bar"><span></span></span><span class="ptext"></span></span>
+          <span class="sub"></span>
+          <span class="state"><span class="chip"></span><span class="detail"></span></span>
+          <span class="progress" hidden><span class="progress-bar"><span></span></span><span class="ptext"></span></span>
         </span>
       </button>
-      <button type="button" class="row-more" data-act="more" aria-label="More actions">⋯</button>`;
+      <button type="button" class="row-more" data-act="more" aria-label="More actions">⋯</button>
+      <div class="row-cta" hidden>
+        <button type="button" class="primary small" data-act="make-full">Make full quality</button>
+      </div>`;
     this.fillRow(li, r);
     const url = this.thumbUrls.get(r.id);
     if (url) this.setThumb(li, url);
@@ -60,15 +62,24 @@ export class ListScreen {
   private fillRow(li: HTMLElement, r: SessionRecord) {
     const q = (s: string) => li.querySelector<HTMLElement>(s)!;
     const name = displayName(r);
+    const when = formatDate(r.capturedAt);
+    const where = r.place?.label && r.place.label !== name ? r.place.label : '';
     q('.name').textContent = name;
-    q('.when').textContent = formatDate(r.capturedAt);
-    q('.when').hidden = name === formatDate(r.capturedAt);
-    q('.where').textContent = r.place?.label && r.place.label !== name ? r.place.label : r.location ? '' : 'No location';
-    q('.where').hidden = !q('.where').textContent;
-    const badge = badgeFor(r);
-    q('.badge').textContent = badge.text;
-    q('.badge').className = `badge ${badge.kind}`;
-    q('.size').textContent = formatBytes(r.bytes);
+    q('.sub').textContent = [when !== name ? when : '', where].filter(Boolean).join(' · ');
+    q('.sub').hidden = !q('.sub').textContent;
+    const quality = qualityOf(r);
+    li.dataset.quality = quality;
+    const chip = q('.state .chip');
+    chip.className = `chip ${quality}`;
+    chip.textContent = quality === 'full' ? 'Full quality' : 'Preview';
+    q('.detail').textContent = coverageText(r) ?? formatBytes(r.bytes);
+    this.updateCta(li, r);
+  }
+
+  /** Unrefined captures get a prominent "Make full quality" button. */
+  private updateCta(li: HTMLElement, r: SessionRecord) {
+    const running = !!this.app.jobs.status(r.id);
+    li.querySelector<HTMLElement>('.row-cta')!.hidden = qualityOf(r) === 'full' || running || !canMakeFull(r);
   }
 
   private setThumb(li: HTMLElement, url: string) {
@@ -121,9 +132,13 @@ export class ListScreen {
     const p = li.querySelector<HTMLElement>('.progress')!;
     const wasRunning = !p.hidden;
     p.hidden = !s;
+    const rec = this.records.get(id);
+    if (rec) this.updateCta(li, rec);
     if (s) {
-      (p.querySelector('.bar > span') as HTMLElement).style.width = `${Math.round(s.fraction * 100)}%`;
-      p.querySelector('.ptext')!.textContent = s.queued ? 'Queued' : `Refining ${Math.round(s.fraction * 100)}%`;
+      (p.querySelector('.progress-bar > span') as HTMLElement).style.width = `${Math.round(s.fraction * 100)}%`;
+      p.querySelector('.ptext')!.textContent = s.queued
+        ? 'Waiting to create full quality…'
+        : `Creating full quality… ${Math.round(s.fraction * 100)}%`;
     } else if (wasRunning && this.visible) {
       // Finished: status/badge (and maybe thumbnail) changed.
       void this.render();
@@ -143,16 +158,15 @@ export class ListScreen {
     const id = btn?.closest('li')?.dataset.id;
     const rec = id ? this.records.get(id) : undefined;
     if (!btn || !rec) return;
-    if (btn.dataset.act === 'open') {
-      this.app.router.push({ name: 'viewer', id: rec.id });
-      return;
-    }
-    openSessionMenu(this.app, rec, {
+    const hooks = {
       changed: () => void this.render(),
       deleted: () => {
         this.forgetThumb(rec.id);
         void this.render();
       },
-    });
+    };
+    if (btn.dataset.act === 'open') this.app.router.push({ name: 'viewer', id: rec.id });
+    else if (btn.dataset.act === 'make-full') void refineSession(this.app, rec, hooks);
+    else openSessionMenu(this.app, rec, hooks);
   }
 }
