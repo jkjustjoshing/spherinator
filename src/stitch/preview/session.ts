@@ -2,6 +2,7 @@ import type { CaptureSession } from '../../capture/session';
 import { videoFocalPx } from '../../capture/camera';
 import type { StitchFrame, StitchOutput } from '../types';
 import { stitchEquirect } from './webgl';
+import { gainsForImages } from '../gain';
 
 /** Stitch a capture session's 1024px previews into an equirect. */
 export async function stitchSessionPreview(session: CaptureSession, width = 4096): Promise<StitchOutput> {
@@ -19,6 +20,8 @@ export async function stitchSessionPreview(session: CaptureSession, width = 4096
     }),
   );
   try {
+    const gains = gainsForImages(frames.map((f) => ({ image: f.image!, quat: f.quat, focalPx: f.focalPx })));
+    frames.forEach((f, k) => (f.gain = gains[k]));
     return await stitchEquirect(frames, { width, blender: 'feather' });
   } finally {
     frames.forEach((f) => f.image?.close());

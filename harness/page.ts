@@ -5,6 +5,7 @@
 import { loadFixture, loadFrames, type FrameLoadOptions } from '../src/fixture/load';
 import { stitchEquirect } from '../src/stitch/preview/webgl';
 import { computeMetrics } from '../src/stitch/metrics';
+import { gainsForImages } from '../src/stitch/gain';
 import type { Blender, StitchOutput } from '../src/stitch/types';
 import { type Quat, qfromDeviceOrientation } from '../src/math/quat';
 import { refineInWorker } from '../src/stitch/refine/client';
@@ -20,6 +21,7 @@ export interface RunOptions {
   blender: Blender;
   stitcher: 'preview' | 'refined';
   bandHeight?: number;
+  gain: boolean;
 }
 
 function pct(xs: number[], q: number): number {
@@ -155,7 +157,33 @@ async function run(o: RunOptions) {
   }
 
   status.textContent = `stitching ${o.fixture}`;
-  const out = await stitchEquirect(frames, { width: o.width, blender: o.blender, bandHeight: o.bandHeight });
+  const stitchOpts = { width: o.width, blender: o.blender, bandHeight: o.bandHeight };
+  let gainMetrics: Record<string, number> = {};
+  if (o.gain) {
+    // Raw seam metric first (gains off), then compute gains from previews.
+    const raw = computeMetrics(await stitchEquirect(frames, stitchOpts));
+    const small =
+      o.resolution === 'preview'
+        ? frames
+        : await loadFrames(fx, { resolution: 'preview', pose: o.pose });
+    const gains = gainsForImages(
+      small.map((f, k) => ({
+        image: f.image!,
+        quat: frames[k]!.quat,
+        focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
+      })),
+    );
+    if (small !== frames) small.forEach((f) => f.image?.close());
+    frames.forEach((f, k) => (f.gain = gains[k]));
+    gainMetrics = { seamErrorRawUncompensated: raw.seamErrorRaw, seamErrorRawUncompensatedP95: raw.seamErrorRawP95 };
+    const truthGains = (fx.meta.synthetic as { gains?: number[] } | undefined)?.gains;
+    if (truthGains) {
+      const eff = gains.map((g, k) => g[1] * truthGains[k]!);
+      const mean = eff.reduce((a, b) => a + b, 0) / eff.length;
+      gainMetrics.gainResidualMax = Math.max(...eff.map((e) => Math.abs(e / mean - 1)));
+    }
+  }
+  const out = await stitchEquirect(frames, stitchOpts);
   frames.forEach((f) => f.image?.close());
   const metrics = computeMetrics(out);
 
@@ -178,7 +206,17 @@ async function run(o: RunOptions) {
     if (gt) truth = compareToTruth(out, gt);
   }
   status.textContent = 'done';
-  return { metrics: { ...metrics, ...truth, ...refined, stitchMs: out.ms, loadMs }, images, refinedQuats };
+  // Naming: seamErrorRaw = without gain compensation; seamErrorCompensated = with.
+  const seam = o.gain
+    ? {
+        seamErrorRaw: gainMetrics.seamErrorRawUncompensated,
+        seamErrorRawP95: gainMetrics.seamErrorRawUncompensatedP95,
+        seamErrorCompensated: metrics.seamErrorRaw,
+        seamErrorCompensatedP95: metrics.seamErrorRawP95,
+        gainResidualMax: gainMetrics.gainResidualMax,
+      }
+    : {};
+  return { metrics: { ...metrics, ...seam, ...truth, ...refined, stitchMs: out.ms, loadMs }, images, refinedQuats };
 }
 
 declare global {

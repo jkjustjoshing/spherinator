@@ -125,12 +125,20 @@ Goal: the user captures fixtures once on the iPhone; Claude iterates on processi
 - **Phone verification** only at milestones via Netlify deploy preview (iOS WASM memory/perf can't be reproduced headless).
 
 ## Milestones
-1. **Scaffold + Capture v2** — Vite/TS project, port prototype, quaternion pose, 4:3 full-res grab, 30-frame grid, gates/feedback, zip fixture export, versioning, manifest + basic precache, Netlify deploy. → **User captures 3 fixtures.**
-2. **Preview stitcher + Viewer + Harness** — stage-based pipeline, WebGL reprojection, PSV viewer, Playwright harness/metrics/crops/baselines.
-3. **Storage** — IndexedDB sessions/frames/outputs, session list, retake, `persist()`.
-4. **Refinement worker** — stock OpenCV.js spike → feature matching + LM bundle adjustment + tiled 8192 output → custom trimmed SIMD build → iPhone perf/memory check.
-5. **PWA polish** — runtime WASM/viewer caching, idle-gated update prompt, offline verification, GPano XMP + Web Share export.
-6. **Exposure** — gain compensation + multiband blending.
+Status (2026-12-10): 1–4 done (PRs #2, #3, #4, #6), 5 mostly done, 6 gain compensation done (multiband deferred). Everything verified on synthetic fixtures + headless Chromium; **not yet on an iPhone**.
+
+1. ✅ **Scaffold + Capture v2** — Vite/TS project, port prototype, quaternion pose, 4:3 full-res grab, 30-frame grid, gates/feedback, zip fixture export, versioning, manifest + basic precache, Netlify deploy. → **User captures 3 fixtures.**
+2. ✅ **Preview stitcher + Viewer + Harness** (+ synthetic fixtures with ground truth: `pnpm synth`) — stage-based pipeline, WebGL reprojection, PSV viewer, Playwright harness/metrics/crops/baselines.
+3. ✅ **Storage** — IndexedDB sessions/frames/outputs, session list, retake, `persist()`.
+4. ✅ **Refinement worker** (iPhone perf/memory check pending) — stock OpenCV.js spike → feature matching + LM bundle adjustment + tiled 8192 output → custom trimmed SIMD build → iPhone perf/memory check.
+5. 🟡 **PWA polish** — done: OpenCV runtime cache, idle-gated update prompt, offline e2e, GPano XMP + Web Share export. Open: PSV/three.js chunk still precached (fine, ~630kB).
+6. 🟡 **Exposure** — gain compensation done. Multiband blending deferred: feather + gains already reaches the oracle seam floor on synthetic data; revisit with real fixtures.
+
+## Deviations from the original plan
+- Capture markers are projected in JS from the pose quaternion (not a CSS `matrix3d` world) — same single source of truth, simpler and exact.
+- Yaw is zeroed at the first orientation reading after Begin (not the first capture).
+- OpenCV.js is loaded as a raw asset + evaluated (bundlers can't digest the UMD); custom build (emsdk 3.1.64, not 2.0.10) stays single-file (WASM embedded): 7.3MB, refine ~28% faster than stock.
+- Synthetic fixtures (procedural scene, known poses/gains/FOV error) added so stitching could be developed before real captures existed.
 
 ## Post-MVP ideas
 - Android / cross-device support (FOV calibration, `alpha` quirks)

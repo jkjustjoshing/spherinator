@@ -30,7 +30,7 @@ function parseArgs(argv: string[]) {
     if (a.startsWith('--')) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (next && !next.startsWith('--') && !['update-baseline', 'true-focal'].includes(k)) {
+      if (next && !next.startsWith('--') && !['update-baseline', 'true-focal', 'gain'].includes(k)) {
         flags[k] = next;
         i++;
       } else flags[k] = true;
@@ -69,6 +69,7 @@ const DIRECTION: Record<string, 'lower' | 'higher'> = {
   holeZenith: 'lower',
   holeNadir: 'lower',
   reprojMedianDeg: 'lower',
+  seamErrorCompensated: 'lower',
   reprojP95Deg: 'lower',
   poseErrMeanDeg: 'lower',
 };
@@ -91,6 +92,7 @@ async function main() {
     flags.pose === 'quatTrue' ? 'truepose' : '',
     flags['true-focal'] ? 'truefocal' : '',
     flags.resolution === 'full' ? 'full' : '',
+    flags.gain ? 'gain' : '',
     flags.width && Number(flags.width) !== 4096 ? `w${flags.width}` : '',
   ]
     .filter(Boolean)
@@ -119,6 +121,7 @@ async function main() {
         blender: (flags.blender as RunOptions['blender']) ?? 'feather',
         stitcher: (flags.stitcher as RunOptions['stitcher']) ?? 'preview',
         bandHeight: flags.band ? Number(flags.band) : undefined,
+        gain: Boolean(flags.gain),
       };
       const r = await page.evaluate((o) => window.harness.run(o), opts);
       const outDir = join('out', variant ? `${name}--${variant}` : name);
@@ -138,7 +141,8 @@ async function main() {
       const base = existsSync(baselinePath) ? (JSON.parse(readFileSync(baselinePath, 'utf8')) as Metrics) : null;
       console.log(`\n${name}${variant ? ` (${variant})` : ''} → ${outDir}`);
       const keys = [
-        'coverage', 'overlap', 'holeZenith', 'holeNadir', 'seamErrorRaw', 'seamErrorRawP95', 'gtMAE', 'gtPSNR',
+        'coverage', 'overlap', 'holeZenith', 'holeNadir', 'seamErrorRaw', 'seamErrorRawP95',
+        'seamErrorCompensated', 'gainResidualMax', 'gtMAE', 'gtPSNR',
         'poseErrMeanDeg', 'poseErrMaxDeg', 'reprojBeforeMedianDeg', 'reprojMedianDeg', 'reprojP95Deg',
         'matchCount', 'pairsMatched', 'pairsTried', 'focalScale', 'refineMs', 'stitchMs',
       ];

@@ -1,0 +1,18 @@
+{
+  "coverage": 1,
+  "overlap": 0.8614112971199143,
+  "holeZenith": 0,
+  "holeNadir": 0,
+  "seamErrorRaw": 19.258284282753685,
+  "seamErrorRawP95": 47.75,
+  "seamErrorCompensated": 14.251043532441646,
+  "seamErrorCompensatedP95": 47.75,
+  "gainResidualMax": 0.04696089696969996,
+  "gtMAE": 31.979166905290846,
+  "gtPSNR": 14.050152749329254,
+  "stitchMs": 1416.3999999761581,
+  "loadMs": 26.80000001192093,
+  "poseErrMeanDeg": 1.7335843174940415,
+  "poseErrMaxDeg": 3.6279840496018636,
+  "poseGlobalOffsetDeg": 0.2748988748634287
+}

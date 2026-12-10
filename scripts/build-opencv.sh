@@ -3,18 +3,19 @@
 #
 #   scripts/build-opencv.sh          # → vendor/opencv/opencv.js
 #
-# Pinned: OpenCV 4.12.0, emsdk 2.0.10 (the version OpenCV's own 4.x js docs
-# build uses). Only core, imgproc, features2d and calib3d bindings are
+# Pinned: OpenCV 4.12.0, emsdk 3.1.64 (2.0.10, used for the 4.x docs build,
+# lacks the WASM SIMD intrinsics OpenCV 4.12 needs). Only core, imgproc, features2d and calib3d bindings are
 # exported. Output is single-file (WASM embedded) so it loads the same way as
 # the stock build. Takes ~15–30 min.
 set -euo pipefail
 
 OPENCV_VERSION=4.12.0
-EMSDK_IMAGE=emscripten/emsdk:2.0.10
+EMSDK_IMAGE="${EMSDK_IMAGE:-emscripten/emsdk:3.1.64}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="${WORK:-$ROOT/.opencv-build}"
 mkdir -p "$WORK"
+rm -rf "$WORK/build_wasm"
 
 if [ ! -d "$WORK/opencv" ]; then
   git clone --depth 1 --branch "$OPENCV_VERSION" https://github.com/opencv/opencv.git "$WORK/opencv"

@@ -12,6 +12,7 @@ import type { Quat } from '../math/quat';
 import { encodeJpegInWorker } from '../output/jpeg';
 import { stitchEquirect } from './preview/webgl';
 import { refineInWorker } from './refine/client';
+import { gainsForImages } from './gain';
 import type { StitchFrame } from './types';
 
 export interface RefinedRender {
@@ -46,8 +47,12 @@ export async function renderRefined(
     }),
   );
   const refined = await refineInWorker(previews);
-  previews.forEach((p) => p.image.close());
   const focalScale = refined.focalPx / previews[0]!.focalPx;
+  // Exposure compensation from previews, using the refined geometry.
+  const gains = gainsForImages(
+    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale })),
+  );
+  previews.forEach((p) => p.image.close());
   const t1 = performance.now();
 
   onProgress('stitching', 0);
@@ -58,6 +63,7 @@ export async function renderRefined(
     height: f.height,
     quat: refined.quats[k]!,
     focalPx: videoFocalPx(f.width, f.height) * focalScale,
+    gain: gains[k],
   }));
   const out = await stitchEquirect(frames, {
     width,

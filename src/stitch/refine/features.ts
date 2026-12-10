@@ -10,7 +10,8 @@ import { DEG, type Quat, angleBetween3, qconj, qrotate } from '../../math/quat';
 import { forwardOf } from '../../math/orientation';
 import type { BAMatch } from './ba';
 import { worldRay } from './ba';
-import opencvUrl from '@techstark/opencv-js/dist/opencv.js?url';
+// Trimmed SIMD build from scripts/build-opencv.sh (stock docs.opencv.org 4.12 build also works).
+import opencvUrl from '../../../vendor/opencv/opencv.js?url';
 
 // OpenCV.js has loose runtime typing; keep it local to this module.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -34,10 +35,17 @@ export function loadOpenCv(): Promise<{ cv: CV }> {
     }
     const m = g.cv;
     if (!m) throw new Error('OpenCV.js failed to load');
-    return new Promise<{ cv: CV }>((resolve) => {
+    const ready = new Promise<{ cv: CV }>((resolve) => {
       if (m.Mat) resolve({ cv: m });
+      // Newer emsdk (MODULARIZE): a Promise of the module. Call .then directly
+      // (never `await` it: older builds' modules are self-resolving thenables).
+      else if (typeof m.then === 'function' && !('onRuntimeInitialized' in m)) m.then((mod: CV) => resolve({ cv: mod }));
       else m.onRuntimeInitialized = () => resolve({ cv: m });
     });
+    const timeout = new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error('OpenCV.js did not initialize within 60s')), 60_000),
+    );
+    return Promise.race([ready, timeout]);
   })();
   return cvPromise;
 }

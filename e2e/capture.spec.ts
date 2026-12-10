@@ -184,3 +184,20 @@ test('refine renders a full-resolution sphere with GPano metadata', async ({ pag
   await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
+
+test('app shell works offline after first load (service worker)', async ({ page, context }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const reg = await navigator.serviceWorker.ready;
+    return reg.active?.state;
+  });
+  // Wait until the SW controls the page (first load installs; reload is controlled).
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller), { timeout: 15_000 }).toBe(true);
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator('#start-btn')).toBeVisible();
+  await expect(page.locator('h1')).toHaveText('Spherinator');
+  await context.setOffline(false);
+});
