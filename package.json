@@ -12,9 +12,14 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "synth": "tsx harness/synth/generate.ts",
+    "stitch": "tsx harness/run.ts"
   },
   "dependencies": {
+    "@photo-sphere-viewer/core": "^5.15.1",
+    "@photo-sphere-viewer/gyroscope-plugin": "^5.15.1",
+    "@photo-sphere-viewer/markers-plugin": "^5.15.1",
     "fflate": "^0.8.4",
     "idb": "^8.0.4"
   },
@@ -22,6 +27,8 @@
     "@playwright/test": "^1.65.2",
     "@types/node": "^26.6.11",
     "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "jpeg-js": "^0.4.4",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
     "vite-plugin-pwa": "^2.0.0",

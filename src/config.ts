@@ -1,7 +1,7 @@
 /** Bump on any breaking change to stored/exported data shapes. */
 export const SCHEMA_VERSION = 1;
 
-export const APP_VERSION: string = __APP_VERSION__;
+export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 
 export const CAPTURE = {
   /** Max angle between camera axis and target for auto-capture. */
