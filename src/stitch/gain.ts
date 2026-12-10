@@ -7,7 +7,7 @@
  * the overlap size. Overlaps are estimated by projecting a uniform set of
  * sphere directions into every frame that sees them (CPU, small images).
  */
-import { type Quat, qconj, qrotate } from '../math/quat';
+import { type Quat, type Vec3, qconj, qrotate } from '../math/quat';
 import { choleskySolve } from './refine/ba';
 
 export interface GainFrame {
@@ -18,6 +18,8 @@ export interface GainFrame {
   quat: Quat;
   /** Focal in this small image's pixels. */
   focalPx: number;
+  /** See StitchFrame.origin. */
+  origin?: Vec3;
 }
 
 export interface GainOptions {
@@ -61,7 +63,8 @@ export function computeGains(frames: GainFrame[], opts: GainOptions = {}): Gain[
     seen.length = 0;
     for (let k = 0; k < n; k++) {
       const f = frames[k]!;
-      const c = qrotate(inv[k]!, d);
+      const o = f.origin;
+      const c = qrotate(inv[k]!, o ? [d[0] - o[0], d[1] - o[1], d[2] - o[2]] : d);
       if (c[2] >= -1e-6) continue;
       const x = f.width / 2 + (f.focalPx * c[0]) / -c[2];
       const y = f.height / 2 - (f.focalPx * c[1]) / -c[2];
@@ -127,13 +130,13 @@ export function smallPixels(img: ImageBitmap, longSide = 256): { pixels: Uint8Cl
 
 /** Compute gains for stitch frames from their (already decoded) images. */
 export function gainsForImages(
-  frames: { image: ImageBitmap; quat: Quat; focalPx: number }[],
+  frames: { image: ImageBitmap; quat: Quat; focalPx: number; origin?: Vec3 }[],
   opts?: GainOptions,
 ): Gain[] {
   return computeGains(
     frames.map((f) => {
       const sp = smallPixels(f.image);
-      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width) };
+      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), origin: f.origin };
     }),
     opts,
   );

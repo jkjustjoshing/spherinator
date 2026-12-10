@@ -18,7 +18,7 @@
  * Output: per-frame soft masks (blurred label indicators) that the stitcher
  * multiplies into its blend weights.
  */
-import { type Quat, qconj, qtoMat3 } from '../math/quat';
+import { type Quat, type Vec3, qconj, qtoMat3 } from '../math/quat';
 import { dirFromEquirect } from './equirect';
 import { FlowGraph } from './maxflow';
 
@@ -31,6 +31,8 @@ export interface SeamFrame {
   /** Focal in this small image's pixels. */
   focalPx: number;
   gain?: [number, number, number];
+  /** See StitchFrame.origin. */
+  origin?: Vec3;
 }
 
 export interface SeamOptions {
@@ -97,10 +99,12 @@ export function computeSeams(frames: SeamFrame[], opts: SeamOptions = {}): SeamR
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const p = y * W + x;
-      const d = dirFromEquirect((x + 0.5) / W, (y + 0.5) / H);
+      const d0 = dirFromEquirect((x + 0.5) / W, (y + 0.5) / H);
       for (let k = 0; k < frames.length; k++) {
         const f = frames[k]!;
         const m = mats[k]!;
+        const o = f.origin;
+        const d: Vec3 = o ? [d0[0] - o[0], d0[1] - o[1], d0[2] - o[2]] : d0;
         const cx = m[0]! * d[0] + m[1]! * d[1] + m[2]! * d[2];
         const cy = m[3]! * d[0] + m[4]! * d[1] + m[5]! * d[2];
         const cz = m[6]! * d[0] + m[7]! * d[1] + m[8]! * d[2];
@@ -356,14 +360,14 @@ function boxBlur(src: Float32Array, W: number, H: number, r: number): Float32Arr
 
 /** Compute seams for stitch frames from their (already decoded) images. */
 export async function seamsForImages(
-  frames: { image: ImageBitmap; quat: Quat; focalPx: number; gain?: [number, number, number] }[],
+  frames: { image: ImageBitmap; quat: Quat; focalPx: number; gain?: [number, number, number]; origin?: Vec3 }[],
   opts?: SeamOptions,
 ): Promise<SeamResult> {
   const { smallPixels } = await import('./gain');
   return computeSeams(
     frames.map((f) => {
       const sp = smallPixels(f.image, 384);
-      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain };
+      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
     }),
     opts,
   );

@@ -1,4 +1,4 @@
-import type { Quat } from '../math/quat';
+import type { Quat, Vec3 } from '../math/quat';
 
 /**
  * Portable stitching contract: (frames, poses) → equirect. Implementations
@@ -16,6 +16,12 @@ export interface StitchFrame {
   quat: Quat;
   /** Focal length in this image's pixels. Principal point = image center. */
   focalPx: number;
+  /**
+   * Camera center in units of the proxy-sphere radius (world frame). The
+   * scene is assumed to lie on that sphere around the pivot, so this frame
+   * sees output direction d along d − origin. Omit for a pure rotation.
+   */
+  origin?: Vec3;
   /** Per-channel exposure gain (stage hook; identity until gain compensation lands). */
   gain?: [number, number, number];
 }

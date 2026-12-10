@@ -52,11 +52,11 @@ export async function renderRefined(
   const focalScale = refined.focalPx / previews[0]!.focalPx;
   // Exposure compensation from previews, using the refined geometry.
   const gains = gainsForImages(
-    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale })),
+    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale, origin: refined.origins[k] })),
   );
   // Seam cutting (parallax / motion → one clean seam instead of ghosts).
   const seams = await seamsForImages(
-    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale, gain: gains[k] })),
+    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale, gain: gains[k], origin: refined.origins[k] })),
   );
   previews.forEach((p) => p.image.close());
   const t1 = performance.now();
@@ -68,6 +68,7 @@ export async function renderRefined(
     width: f.width,
     height: f.height,
     quat: refined.quats[k]!,
+    origin: refined.origins[k],
     focalPx: videoFocalPx(f.width, f.height) * focalScale,
     gain: gains[k],
   }));
@@ -96,6 +97,8 @@ export async function renderRefined(
       reprojMedianDeg: pct(refined.residualsAfterDeg, 0.5),
       reprojP95Deg: pct(refined.residualsAfterDeg, 0.95),
       matchCount: refined.matchCount,
+      lensOffsetCm: Math.hypot(...refined.offset) * 100,
+      medianDepthM: refined.medianDepth,
       seamDiffInit: seams.stats.seamDiffInit,
       seamDiff: seams.stats.seamDiff,
       seamMs: seams.stats.ms,

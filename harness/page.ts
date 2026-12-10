@@ -142,12 +142,20 @@ async function run(o: RunOptions) {
     refinedFocalScale = r.focalPx / previews[0]!.focalPx;
     frames.forEach((f, k) => {
       f.quat = r.quats[k]!;
+      f.origin = r.origins[k];
       f.focalPx *= refinedFocalScale;
     });
     if (previews !== frames) previews.forEach((f) => f.image?.close());
     refined = {
       reprojBeforeMedianDeg: pct(r.residualsBeforeDeg, 0.5),
       reprojBeforeP95Deg: pct(r.residualsBeforeDeg, 0.95),
+      reprojRotOnlyMedianDeg: pct(r.residualsRotationDeg, 0.5),
+      reprojRotOnlyP95Deg: pct(r.residualsRotationDeg, 0.95),
+      lensOffsetCm: Math.hypot(...r.offset) * 100,
+      lensOffset: r.offset.map((v) => Math.round(v * 1000) / 10).join(',') as unknown as number,
+      medianDepthM: r.medianDepth,
+      parallaxCostBefore: r.parallaxCost?.[0] ?? NaN,
+      parallaxCostAfter: r.parallaxCost?.[1] ?? NaN,
       reprojMedianDeg: pct(r.residualsAfterDeg, 0.5),
       reprojP95Deg: pct(r.residualsAfterDeg, 0.95),
       matchCount: r.matchCount,
@@ -176,6 +184,7 @@ async function run(o: RunOptions) {
         image: f.image!,
         quat: frames[k]!.quat,
         focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
+        origin: frames[k]!.origin,
       })),
     );
     if (small !== frames) small.forEach((f) => f.image?.close());
@@ -200,6 +209,7 @@ async function run(o: RunOptions) {
         quat: frames[k]!.quat,
         focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
         gain: frames[k]!.gain,
+        origin: frames[k]!.origin,
       })),
       o.seamOpts,
     );
