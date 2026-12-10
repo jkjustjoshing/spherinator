@@ -37,6 +37,12 @@ export interface BAOptions {
   priorTiltDeg?: number;
   /** Prior std-dev on yaw (rotation about world Z), degrees. */
   priorYawDeg?: number;
+  /**
+   * Prior std-dev of log(focal / initial focal). The focal is a property of
+   * the camera, not the scene: without a prior, parallax (near objects)
+   * biases it. Default 0.02 (≈ ±2%, the spread across far-scene fixtures).
+   */
+  priorFocal?: number;
   /** Huber threshold in pixels (converted to angle via focal). */
   huberPx?: number;
   maxIterations?: number;
@@ -119,6 +125,7 @@ export function bundleAdjust(frames: BAFrame[], matches: BAMatch[], opts: BAOpti
   const dataW = 1 / sigmaData ** 2;
   const huber = (opts.huberPx ?? 2) * sigmaData;
   const maxIt = opts.maxIterations ?? 30;
+  const sF = opts.priorFocal ?? 0.02;
 
   let quats = frames.map((fr) => fr.quat);
   let deltas: Vec3[] = frames.map(() => [0, 0, 0]);
@@ -135,6 +142,7 @@ export function bundleAdjust(frames: BAFrame[], matches: BAMatch[], opts: BAOpti
       c += dataW * (e <= huber ? e * e : 2 * huber * e - huber * huber);
     }
     for (const d of ds) c += (d[0] / sTilt) ** 2 + (d[1] / sTilt) ** 2 + (d[2] / sYaw) ** 2;
+    if (refineFocal) c += (ss / sF) ** 2;
     return c;
   };
 
@@ -207,6 +215,11 @@ export function bundleAdjust(frames: BAFrame[], matches: BAMatch[], opts: BAOpti
         H[idx * nP + idx]! += 1 / sig[a]! ** 2;
         g[idx]! += deltas[k]![a]! / sig[a]! ** 2;
       }
+    }
+
+    if (refineFocal) {
+      H[3 * nF * nP + 3 * nF]! += 1 / sF ** 2;
+      g[3 * nF]! += s / sF ** 2;
     }
 
     // LM: try steps, increasing damping until cost decreases.

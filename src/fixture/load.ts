@@ -1,3 +1,4 @@
+import { type DecodeSize, decodeBlob } from '../stitch/types';
 import type { FixtureMeta, FixturePose, FixturePoses } from './format';
 import type { StitchFrame } from '../stitch/types';
 import { SCHEMA_VERSION } from '../config';
@@ -37,16 +38,16 @@ export async function loadFrames(fx: LoadedFixture, opts: FrameLoadOptions): Pro
   return Promise.all(
     fx.poses.map(async (p) => {
       const path = opts.resolution === 'preview' ? p.preview : p.file;
-      const fetchBitmap = async () => {
+      const fetchBitmap = async (size?: DecodeSize) => {
         const r = await fetch(`${fx.base}/${path}`);
         if (!r.ok) throw new Error(`${path}: ${r.status}`);
-        return createImageBitmap(await r.blob());
+        return decodeBlob(await r.blob(), size);
       };
       const quat = opts.pose === 'quatTrue' && p.quatTrue ? p.quatTrue : p.quat;
       if (opts.lazy && opts.resolution === 'full') {
         return { id: p.targetId, load: fetchBitmap, width: p.width, height: p.height, quat, focalPx: fullFocal };
       }
-      const image = await fetchBitmap();
+      const image = await fetchBitmap(undefined);
       return {
         id: p.targetId,
         image,

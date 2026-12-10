@@ -1,4 +1,4 @@
-import type { Quat } from '../math/quat';
+import type { Quat, Vec3 } from '../math/quat';
 
 /**
  * Portable stitching contract: (frames, poses) → equirect. Implementations
@@ -9,13 +9,23 @@ export interface StitchFrame {
   id: string;
   /** Decoded image, or provide `load` to decode lazily (bounded memory for full-res). */
   image?: ImageBitmap;
-  load?: () => Promise<ImageBitmap>;
+  /**
+   * Lazy decode. The stitcher passes the size it actually needs (sampling
+   * density of the output), which is often well below full resolution.
+   */
+  load?: (size?: DecodeSize) => Promise<ImageBitmap>;
   width: number;
   height: number;
   /** Camera→world pose. See src/math/orientation.ts. */
   quat: Quat;
   /** Focal length in this image's pixels. Principal point = image center. */
   focalPx: number;
+  /**
+   * Camera center in units of the proxy-sphere radius (world frame). The
+   * scene is assumed to lie on that sphere around the pivot, so this frame
+   * sees output direction d along d − origin. Omit for a pure rotation.
+   */
+  origin?: Vec3;
   /** Per-channel exposure gain (stage hook; identity until gain compensation lands). */
   gain?: [number, number, number];
 }
@@ -30,6 +40,11 @@ export interface StitchOptions {
   bandHeight?: number;
   /** Skip the per-pixel stats readback (saves memory for final renders). */
   stats?: boolean;
+  /**
+   * Seam-cut blending: per-frame soft masks over an equirect grid (see
+   * src/stitch/seams.ts), indexed like `frames`. Replaces feather weights.
+   */
+  seams?: { width: number; height: number; mask(k: number): Uint8Array };
   onProgress?: (fraction: number) => void;
 }
 
@@ -46,4 +61,22 @@ export interface StitchOutput {
    */
   stats: Uint8ClampedArray;
   ms: number;
+  /** Lazy full-res decodes, time spent decoding / uploading (incl. mipmaps), band count. */
+  timing?: { decodes: number; decodeMs: number; uploadMs: number; bands: number };
+}
+
+export interface DecodeSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Decode a Blob, optionally straight to a smaller size (cheaper GPU upload
+ * and mipmapping). 'low' quality: 'high'/'medium' resampling cost more than
+ * a full decode in Chrome, with no visible difference after mipmapping.
+ */
+export function decodeBlob(blob: Blob, size?: DecodeSize): Promise<ImageBitmap> {
+  return size
+    ? createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'low' })
+    : createImageBitmap(blob);
 }

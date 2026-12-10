@@ -7,7 +7,7 @@
  *   pnpm stitch --update-baseline       # accept current metrics as baseline
  *
  * Options: --width 4096  --resolution preview|full  --blender feather|average|nearest  --stitcher preview|refined
- *          --true-focal (synthetic: use true focal length)
+ *          --true-focal (synthetic: use true focal length)  --seams (seam-cut blending)
  *          --refine '{"match":{"gatePx":200}}' (RefineOptions override)  --tag name (experiment suffix)
  *
  * Writes out/<fixture>/{stitch.jpg, seams.png, crop-N.jpg, zenith.jpg, nadir.jpg, metrics.json}
@@ -31,7 +31,7 @@ function parseArgs(argv: string[]) {
     if (a.startsWith('--')) {
       const k = a.slice(2);
       const next = argv[i + 1];
-      if (next && !next.startsWith('--') && !['update-baseline', 'true-focal', 'gain'].includes(k)) {
+      if (next && !next.startsWith('--') && !['update-baseline', 'true-focal', 'gain', 'seams'].includes(k)) {
         flags[k] = next;
         i++;
       } else flags[k] = true;
@@ -73,6 +73,7 @@ const DIRECTION: Record<string, 'lower' | 'higher'> = {
   seamErrorCompensated: 'lower',
   reprojP95Deg: 'lower',
   poseErrMeanDeg: 'lower',
+  seamDiff: 'lower',
 };
 /** Relative tolerance before a change counts as a regression. */
 const TOLERANCE = 0.02;
@@ -94,6 +95,7 @@ async function main() {
     flags['true-focal'] ? 'truefocal' : '',
     flags.resolution === 'full' ? 'full' : '',
     flags.gain ? 'gain' : '',
+    flags.seams ? 'seams' : '',
     flags.width && Number(flags.width) !== 4096 ? `w${flags.width}` : '',
     typeof flags.tag === 'string' ? flags.tag : '',
   ]
@@ -124,6 +126,8 @@ async function main() {
         stitcher: (flags.stitcher as RunOptions['stitcher']) ?? 'preview',
         bandHeight: flags.band ? Number(flags.band) : undefined,
         gain: Boolean(flags.gain),
+        seams: Boolean(flags.seams),
+        seamOpts: typeof flags['seam-opts'] === 'string' ? JSON.parse(flags['seam-opts']) : undefined,
         refine: typeof flags.refine === 'string' ? JSON.parse(flags.refine) : undefined,
       };
       const r = await page.evaluate((o) => window.harness.run(o), opts);

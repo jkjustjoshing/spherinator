@@ -11,14 +11,11 @@ import { buildFixtureZip, fixtureName } from './fixture/export';
 import { DEG, angleBetween3 } from './math/quat';
 import { forwardOf, projectPinhole, rollOf, worldToCamera } from './math/orientation';
 import { setupPwa } from './pwa';
-import { encodeEquirect, stitchSessionPreview } from './stitch/preview/session';
-import { findGaps } from './stitch/gaps';
 import { type SphereViewer, openSphereViewer } from './viewer/viewer';
-import { renderRefined } from './stitch/final';
+import { renderRefinedInWorker, stitchPreviewInWorker } from './stitch/client';
 import { type SessionRecord, Store, openDb, requestPersistence } from './storage/db';
 import { SessionPersistence, loadSession } from './storage/persistence';
 import type { ExportContext } from './fixture/export';
-import type { Gap } from './stitch/gaps';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -422,11 +419,9 @@ async function openViewer(sess: CaptureSession = session, live = true) {
     const refined = await cachedOutput(sess, 'refined');
     let preview = refined ? null : await cachedOutput(sess, 'preview');
     if (!refined && !preview) {
-      const out = await stitchSessionPreview(sess);
-      const gaps = findGaps(out, sess.targets).map((g: Gap) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
-      const blob = await encodeEquirect(out);
-      preview = { blob, gaps };
-      persist(saveOutput(sess, 'preview', blob, out.width, out.height, { gaps, stitchMs: out.ms }));
+      const out = await stitchPreviewInWorker(sess);
+      preview = { blob: out.blob, gaps: out.gaps };
+      persist(saveOutput(sess, 'preview', out.blob, out.width, out.height, { gaps: out.gaps, stitchMs: out.ms }));
     }
     const use = (refined ?? preview)!;
     if (!viewing) return;
@@ -490,7 +485,7 @@ async function refineShown() {
   let failed: string | null = null;
   els.refineStatus.hidden = false;
   try {
-    const r = await renderRefined(sess, (phase, x) =>
+    const r = await renderRefinedInWorker(sess, (phase, x) =>
       setStatus(`${PHASE_LABEL[phase]}… ${Math.round(x * 100)}% · keep the app open`),
     );
     const gaps = (await cachedOutput(sess, 'preview'))?.gaps ?? [];
