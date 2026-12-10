@@ -15,11 +15,34 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
     <title>Spherinator</title>
+    <meta name="description" content="Make 360° photo spheres right in your browser. Nothing to install, your photos never leave your phone, and it's free with no ads." />
+    <link rel="canonical" href="https://spherinator.app/" />
+
+    <!-- Social share card -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Spherinator" />
+    <meta property="og:url" content="https://spherinator.app/" />
+    <meta property="og:title" content="Spherinator" />
+    <meta property="og:description" content="Make 360° photo spheres right in your browser. Nothing to install, your photos never leave your phone, and it's free with no ads." />
+    <meta property="og:image" content="https://spherinator.app/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Spherinator: make 360° photo spheres right in your browser." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Spherinator" />
+    <meta name="twitter:description" content="Make 360° photo spheres right in your browser. Nothing to install, your photos never leave your phone, and it's free with no ads." />
+    <meta name="twitter:image" content="https://spherinator.app/og-image.png" />
+    <meta name="twitter:image:alt" content="Spherinator: make 360° photo spheres right in your browser." />
   </head>
   <body>
     <div id="list-screen">
       <header class="list-header">
         <h1>Your spheres</h1>
+        <button id="share-app-btn" class="share-app-btn" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>
+          Share app
+        </button>
       </header>
       <div id="list-empty" class="list-message" hidden>
         <div class="empty-icon" aria-hidden="true"></div>

@@ -1,9 +1,11 @@
 /** Home screen (#/): every stored capture, newest first, plus the Capture button. */
 import type { App } from '../app/context';
+import { APP_URL } from '../config';
 import { canMakeFull, coverageText, displayName, formatBytes, formatDate, qualityOf } from '../app/names';
 import { ensurePlace } from '../app/places';
 import type { SessionRecord } from '../storage/db';
 import { openSessionMenu, refineSession } from './actions';
+import { notify } from './sheets';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -15,6 +17,7 @@ export class ListScreen {
   constructor(private app: App) {
     $('session-list').addEventListener('click', (e) => this.onClick(e));
     $('capture-fab').addEventListener('click', () => app.router.push({ name: 'capture' }));
+    $('share-app-btn').addEventListener('click', () => void shareApp());
     app.jobs.addEventListener('change', (e) => this.updateProgress((e as CustomEvent<string>).detail));
   }
 
@@ -168,5 +171,28 @@ export class ListScreen {
     if (btn.dataset.act === 'open') this.app.router.push({ name: 'viewer', id: rec.id });
     else if (btn.dataset.act === 'make-full') void refineSession(this.app, rec, hooks);
     else openSessionMenu(this.app, rec, hooks);
+  }
+}
+
+/** Open the system share sheet for the app's URL; copy it where sharing isn't supported. */
+async function shareApp(): Promise<void> {
+  const data: ShareData = {
+    title: 'Spherinator',
+    text: 'Make 360° photo spheres right in your browser. Free, nothing to install, and your photos never leave your phone.',
+    url: APP_URL,
+  };
+  if (navigator.share && (navigator.canShare?.(data) ?? true)) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') return;
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(APP_URL);
+    notify('Link copied. Paste it to share with friends.');
+  } catch {
+    notify(`Share this link: ${APP_URL}`, 5000);
   }
 }
