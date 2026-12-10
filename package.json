@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "e2e": "playwright test",
     "synth": "tsx harness/synth/generate.ts",
-    "stitch": "tsx harness/run.ts"
+    "stitch": "tsx harness/run.ts",
+    "icons": "tsx scripts/icons.ts"
   },
   "dependencies": {
     "@photo-sphere-viewer/core": "^5.15.1",

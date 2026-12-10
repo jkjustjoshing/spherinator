@@ -5,9 +5,9 @@
  */
 :root {
   color-scheme: light;
-  --bg: #f1f7f3;
-  --surface: #ffffff;
-  --surface-2: #e6efe9;
+  --bg: #e9f1ec;
+  --surface: #fafcfb;
+  --surface-2: #e1ebe5;
   --line: rgba(20, 60, 40, 0.1);
   /* Floating controls over the camera / panorama. */
   --panel: rgba(255, 255, 255, 0.9);
@@ -158,6 +158,10 @@ body[data-route='capture'] #list-screen {
 }
 body[data-route='capture']:not(.capture-armed) #capture-intro {
   display: flex;
+}
+/* Checking permissions to decide whether to skip the intro: don't flash it. */
+body.capture-checking[data-route='capture']:not(.capture-armed) #capture-intro {
+  display: none;
 }
 body:not([data-route='capture']) #capture-exit {
   display: none;
@@ -757,9 +761,19 @@ body.debug #progress-track {
 #done-banner {
   z-index: 22;
 }
+/*
+ * Action sheet: slides up from the bottom (iOS-style spring) over a fading
+ * scrim; drag the handle down to dismiss. Cancel sits in its own card.
+ * .show = in the DOM, .open = animated in (see screens/sheets.ts).
+ */
 .sheet.menu {
   align-items: flex-end;
-  padding: 16px 12px calc(env(safe-area-inset-bottom) + 12px);
+  padding: 16px 10px calc(env(safe-area-inset-bottom) + 10px);
+  background: transparent;
+  transition: background 0.3s ease;
+}
+.sheet.menu.open {
+  background: var(--scrim);
 }
 .menu-panel {
   width: 100%;
@@ -767,41 +781,98 @@ body.debug #progress-track {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: var(--surface);
-  border-radius: 22px;
-  padding: 16px 12px 12px;
+  transform: translateY(calc(100% + 24px));
+  transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
 }
-.menu-panel h2 {
-  font-size: 14px;
+.sheet.menu.open .menu-panel {
+  transform: translateY(var(--drag, 0px));
+}
+.sheet.menu.dragging .menu-panel {
+  transition: none;
+}
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 10px 40px var(--shadow);
+}
+.menu-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 12px;
+  touch-action: none;
+  cursor: grab;
+}
+.grabber {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.menu-head h2 {
+  width: 100%;
+  margin: 0;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: center;
-  padding: 0 8px 4px;
 }
 #menu-items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
-.menu-panel button {
+.menu-panel #menu-items button {
   width: 100%;
-  min-height: 52px;
+  min-height: 56px;
+  font-size: 17px;
   font-weight: 500;
+  color: var(--accent-text);
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  transition: background 0.12s ease;
 }
-.menu-panel button.secondary {
+.menu-panel #menu-items button:active {
+  background: var(--accent-soft);
+}
+.menu-panel #menu-items button.secondary {
   color: var(--text-dim);
   font-size: 15px;
 }
-.menu-panel button.danger {
+.menu-panel #menu-items button.danger {
   color: var(--danger);
 }
-#menu-cancel {
-  margin-top: 4px;
-  font-weight: 600;
-  background: transparent;
+.menu-panel #menu-cancel {
+  width: 100%;
+  min-height: 56px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px var(--shadow);
+}
+.menu-panel #menu-cancel:active {
+  background: var(--surface-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel {
+    transform: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .sheet.menu.open .menu-panel {
+    opacity: 1;
+  }
 }
 #rename-input {
   font: 17px var(--font); /* ≥16px: no iOS zoom-on-focus */
@@ -921,13 +992,13 @@ body.debug #progress-track {
   align-items: center;
   gap: 8px;
   padding: calc(env(safe-area-inset-top) + 6px) 8px 8px;
-  background: var(--surface);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 #viewer-topbar .icon-btn {
   width: 48px;
   height: 48px;
-  background: var(--bg);
+  background: var(--surface);
   font-size: 22px;
 }
 #viewer-title {
@@ -1025,7 +1096,7 @@ body.debug #progress-track {
 #viewer .psv-navbar {
   height: 56px;
   padding-bottom: env(safe-area-inset-bottom);
-  background: var(--surface);
+  background: var(--bg);
   border-top: 1px solid var(--line);
 }
 /* PSV draws white icons for a dark bar; recolor for the light one. */

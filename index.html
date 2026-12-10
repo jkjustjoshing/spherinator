@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
     />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#e9f1ec" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
     <!-- Opaque light status bar: nothing draws under it, so iOS has nothing to blur. -->
@@ -149,8 +149,13 @@
 
     <div id="menu-sheet" class="sheet menu">
       <div class="menu-panel">
-        <h2 id="menu-title"></h2>
-        <div id="menu-items"></div>
+        <div class="menu-group">
+          <div class="menu-head" id="menu-head">
+            <div class="grabber" aria-hidden="true"></div>
+            <h2 id="menu-title"></h2>
+          </div>
+          <div id="menu-items"></div>
+        </div>
         <button id="menu-cancel" type="button">Cancel</button>
       </div>
     </div>
