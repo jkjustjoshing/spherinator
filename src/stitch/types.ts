@@ -9,7 +9,11 @@ export interface StitchFrame {
   id: string;
   /** Decoded image, or provide `load` to decode lazily (bounded memory for full-res). */
   image?: ImageBitmap;
-  load?: () => Promise<ImageBitmap>;
+  /**
+   * Lazy decode. The stitcher passes the size it actually needs (sampling
+   * density of the output), which is often well below full resolution.
+   */
+  load?: (size?: DecodeSize) => Promise<ImageBitmap>;
   width: number;
   height: number;
   /** Camera→world pose. See src/math/orientation.ts. */
@@ -57,4 +61,22 @@ export interface StitchOutput {
    */
   stats: Uint8ClampedArray;
   ms: number;
+  /** Lazy full-res decodes, time spent decoding / uploading (incl. mipmaps), band count. */
+  timing?: { decodes: number; decodeMs: number; uploadMs: number; bands: number };
+}
+
+export interface DecodeSize {
+  width: number;
+  height: number;
+}
+
+/**
+ * Decode a Blob, optionally straight to a smaller size (cheaper GPU upload
+ * and mipmapping). 'low' quality: 'high'/'medium' resampling cost more than
+ * a full decode in Chrome, with no visible difference after mipmapping.
+ */
+export function decodeBlob(blob: Blob, size?: DecodeSize): Promise<ImageBitmap> {
+  return size
+    ? createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'low' })
+    : createImageBitmap(blob);
 }

@@ -256,7 +256,7 @@ async function run(o: RunOptions) {
         gainResidualMax: gainMetrics.gainResidualMax,
       }
     : {};
-  return { metrics: { ...metrics, ...seam, ...truth, ...refined, ...seamMetrics, stitchMs: out.ms, loadMs }, images, refinedQuats };
+  return { metrics: { ...metrics, ...seam, ...truth, ...refined, ...seamMetrics, stitchMs: out.ms, ...(out.timing ?? {}), loadMs }, images, refinedQuats };
 }
 
 declare global {

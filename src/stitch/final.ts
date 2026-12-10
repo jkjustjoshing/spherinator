@@ -15,7 +15,7 @@ import { refinePoses } from './refine/refine';
 import { gainsForImages } from './gain';
 import { computeSeams, seamFrames } from './seams';
 import type { JobFrame } from './job';
-import type { StitchFrame } from './types';
+import { type StitchFrame, decodeBlob } from './types';
 
 export interface RefinedRender {
   blob: Blob;
@@ -65,7 +65,7 @@ export async function renderRefined(
   onProgress('stitching', 0);
   const frames: StitchFrame[] = captured.map((f, k) => ({
     id: f.targetId,
-    load: () => createImageBitmap(f.full),
+    load: (size) => decodeBlob(f.full, size),
     width: f.width,
     height: f.height,
     quat: refined.quats[k]!,

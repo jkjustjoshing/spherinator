@@ -13,7 +13,7 @@
  * A second target accumulates count / Σluma / Σluma² for seam statistics.
  */
 import { DEG, qconj, qrotate, qtoMat3 } from '../../math/quat';
-import type { Blender, StitchFrame, StitchOptions, StitchOutput } from '../types';
+import type { Blender, DecodeSize, StitchFrame, StitchOptions, StitchOutput } from '../types';
 
 const VS = `#version 300 es
 in vec2 pos;
@@ -127,6 +127,20 @@ function target(gl: WebGL2RenderingContext, w: number, h: number, internal: numb
   return t;
 }
 
+/**
+ * Size to decode a lazily-loaded frame at: just above the output's sampling
+ * density (W/360 px per degree) at the frame center. Finer source pixels
+ * would only be averaged away by the mip level the GPU picks anyway.
+ */
+function decodeSize(f: StitchFrame, outWidth: number): DecodeSize | undefined {
+  const framePxPerDeg = f.focalPx * DEG; // at the image center
+  const outPxPerDeg = outWidth / 360;
+  const scale = Math.min(1, (DECODE_OVERSAMPLE * outPxPerDeg) / framePxPerDeg);
+  if (scale > 0.9) return undefined;
+  return { width: Math.round(f.width * scale), height: Math.round(f.height * scale) };
+}
+const DECODE_OVERSAMPLE = 1.25;
+
 /** Scale separating the two bands in seam-cut blending. */
 const LOW_BAND_DEG = 2;
 
@@ -153,26 +167,33 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
 
   // Render in horizontal bands so GPU memory stays bounded at large output
   // sizes (8192×4096 in one pass would need ~0.5GB of float targets).
-  const bandH = Math.min(H, opts.bandHeight ?? (W * H <= 4096 * 2048 ? H : opts.seams ? 512 : 1024));
+  // Per output pixel: accum + low band (RGBA16F) + color (RGBA8), plus
+  // moments (RGBA16F) + stats (RGBA8) only when stats are wanted. 8192-wide
+  // bands of 1024 rows without stats ≈ 168MB. Taller bands mean fewer
+  // re-decodes of frames that span several bands.
+  const wantStats = opts.stats ?? true;
+  const bandH = Math.min(H, opts.bandHeight ?? (W * H <= 4096 * 2048 ? H : 1024));
 
   const accumTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
-  const momentTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const sW = wantStats ? W : 1;
+  const sH = wantStats ? bandH : 1;
+  const momentTex = target(gl, sW, sH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
   const lowTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
   const accumFb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, accumTex, 0);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, momentTex, 0);
+  if (wantStats) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, momentTex, 0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, lowTex, 0);
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, wantStats ? gl.COLOR_ATTACHMENT1 : gl.NONE, gl.COLOR_ATTACHMENT2]);
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('accum fbo');
 
   const colorTex = target(gl, W, bandH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
-  const statsTex = target(gl, W, bandH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  const statsTex = target(gl, sW, sH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
   const outFb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, outFb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, statsTex, 0);
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  if (wantStats) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, statsTex, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, wantStats ? gl.COLOR_ATTACHMENT1 : gl.NONE]);
 
   const accum = program(gl, ACCUM_FS);
   const resolve = program(gl, RESOLVE_FS);
@@ -220,9 +241,11 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
   });
 
   const rgba = new Uint8ClampedArray(W * H * 4);
-  const wantStats = opts.stats ?? true;
   const stats = new Uint8ClampedArray(wantStats ? W * H * 4 : 0);
   let uploaded = -1;
+  let decodes = 0;
+  let decodeMs = 0;
+  let uploadMs = 0;
   const nBands = Math.ceil(H / bandH);
 
   for (let y0 = 0; y0 < H; y0 += bandH) {
@@ -241,15 +264,22 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
     gl.uniform1f(u('rowOffset'), y0);
     gl.activeTexture(gl.TEXTURE0);
 
+    const band = y0 / bandH;
     for (let k = 0; k < frames.length; k++) {
       const f = frames[k]!;
       const [lo, hi] = ranges[k]!;
       if (hi < pMin || lo > pMax) continue;
+      opts.onProgress?.((band + k / frames.length) / nBands);
       if (uploaded !== k) {
-        const img = f.image ?? (await f.load!());
+        const td = performance.now();
+        const img = f.image ?? (await f.load!(decodeSize(f, W)));
+        if (!f.image) decodes++;
+        const tu = performance.now();
+        decodeMs += tu - td;
         gl.bindTexture(gl.TEXTURE_2D, tex);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
         gl.generateMipmap(gl.TEXTURE_2D);
+        uploadMs += performance.now() - tu;
         if (!f.image) img.close();
         uploaded = k;
       }
@@ -286,5 +316,5 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
   }
 
   gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return { width: W, height: H, rgba, stats, ms: performance.now() - t0 };
+  return { width: W, height: H, rgba, stats, ms: performance.now() - t0, timing: { decodes, decodeMs, uploadMs, bands: nBands } };
 }
