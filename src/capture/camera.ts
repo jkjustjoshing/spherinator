@@ -1,0 +1,53 @@
+import { CAMERA_LONG_SIDE_FOV_DEG } from '../config';
+import { focalFromFov } from '../math/orientation';
+
+export interface CameraInfo {
+  stream: MediaStream;
+  track: MediaStreamTrack;
+  settings: MediaTrackSettings;
+}
+
+export async function startCamera(video: HTMLVideoElement): Promise<CameraInfo> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: {
+      facingMode: 'environment',
+      // Ask for full-sensor 4:3; iOS grants the closest supported format.
+      width: { ideal: 4032 },
+      height: { ideal: 3024 },
+      aspectRatio: { ideal: 4 / 3 },
+    },
+  });
+  video.srcObject = stream;
+  await video.play().catch(() => undefined);
+  if (!video.videoWidth) {
+    await new Promise<void>((r) => video.addEventListener('loadedmetadata', () => r(), { once: true }));
+  }
+  const track = stream.getVideoTracks()[0]!;
+  return { stream, track, settings: track.getSettings() };
+}
+
+/** Focal length in video-frame pixels (frame as oriented on screen). */
+export function videoFocalPx(videoWidth: number, videoHeight: number): number {
+  return focalFromFov(CAMERA_LONG_SIDE_FOV_DEG, Math.max(videoWidth, videoHeight));
+}
+
+/** FOV (deg) of the video frame along its width and height. */
+export function videoFovDeg(videoWidth: number, videoHeight: number): { h: number; v: number } {
+  const f = videoFocalPx(videoWidth, videoHeight);
+  const fov = (extent: number) => ((2 * Math.atan(extent / 2 / f)) * 180) / Math.PI;
+  return { h: fov(videoWidth), v: fov(videoHeight) };
+}
+
+/**
+ * The on-screen focal length (CSS px) and principal point for a video
+ * element using object-fit: cover, so overlays line up with the feed.
+ */
+export function displayedCamera(video: HTMLVideoElement): { f: number; cx: number; cy: number } {
+  const W = video.clientWidth || window.innerWidth;
+  const H = video.clientHeight || window.innerHeight;
+  const vw = video.videoWidth || 3;
+  const vh = video.videoHeight || 4;
+  const scale = Math.max(W / vw, H / vh);
+  return { f: videoFocalPx(vw, vh) * scale, cx: W / 2, cy: H / 2 };
+}
