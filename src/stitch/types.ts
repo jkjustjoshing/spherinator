@@ -7,7 +7,11 @@ import type { Quat } from '../math/quat';
  */
 export interface StitchFrame {
   id: string;
-  image: ImageBitmap;
+  /** Decoded image, or provide `load` to decode lazily (bounded memory for full-res). */
+  image?: ImageBitmap;
+  load?: () => Promise<ImageBitmap>;
+  width: number;
+  height: number;
   /** Camera→world pose. See src/math/orientation.ts. */
   quat: Quat;
   /** Focal length in this image's pixels. Principal point = image center. */
@@ -22,6 +26,11 @@ export interface StitchOptions {
   /** Equirect width; height = width / 2. */
   width: number;
   blender?: Blender;
+  /** Render in bands of this many rows (bounds GPU memory). Default: whole image up to 4096×2048, else 1024. */
+  bandHeight?: number;
+  /** Skip the per-pixel stats readback (saves memory for final renders). */
+  stats?: boolean;
+  onProgress?: (fraction: number) => void;
 }
 
 export interface StitchOutput {

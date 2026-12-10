@@ -42,6 +42,16 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        // OpenCV.js (~11MB) is only needed for refinement: fetch on first use,
+        // then serve cache-first (filename is content-hashed).
+        globIgnores: ['**/opencv-*.js'],
+        runtimeCaching: [
+          {
+            urlPattern: /\/assets\/opencv-[^/]+\.js$/,
+            handler: 'CacheFirst',
+            options: { cacheName: 'opencv', expiration: { maxEntries: 2 } },
+          },
+        ],
       },
     }),
   ],

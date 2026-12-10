@@ -3,10 +3,11 @@
  * in headless Chromium; harness/run.ts drives it via Playwright.
  */
 import { loadFixture, loadFrames, type FrameLoadOptions } from '../src/fixture/load';
-import { stitchPreview } from '../src/stitch/preview/webgl';
+import { stitchEquirect } from '../src/stitch/preview/webgl';
 import { computeMetrics } from '../src/stitch/metrics';
 import type { Blender, StitchOutput } from '../src/stitch/types';
-import { qfromDeviceOrientation } from '../src/math/quat';
+import { type Quat, qfromDeviceOrientation } from '../src/math/quat';
+import { refineInWorker } from '../src/stitch/refine/client';
 import { renderView } from './synth/render';
 import type { Image } from './synth/scene';
 
@@ -17,6 +18,14 @@ export interface RunOptions {
   pose: 'quat' | 'quatTrue';
   trueFocal: boolean;
   blender: Blender;
+  stitcher: 'preview' | 'refined';
+  bandHeight?: number;
+}
+
+function pct(xs: number[], q: number): number {
+  if (!xs.length) return NaN;
+  const s = [...xs].sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))]!;
 }
 
 async function toDataUrl(img: Image, type = 'image/jpeg', quality = 0.9): Promise<string> {
@@ -107,12 +116,47 @@ async function run(o: RunOptions) {
     resolution: o.resolution,
     pose: o.pose,
     focalPx: o.trueFocal && synthetic?.trueFocalPx ? synthetic.trueFocalPx : undefined,
+    lazy: true,
   });
   const loadMs = performance.now() - t0;
 
+  let refined: Record<string, unknown> = {};
+  let refinedQuats: Quat[] | null = null;
+  let refinedFocalScale = 1;
+  if (o.stitcher === 'refined') {
+    status.textContent = `refining ${o.fixture}`;
+    // Match on previews regardless of stitch resolution.
+    const previews =
+      o.resolution === 'preview'
+        ? frames
+        : await loadFrames(fx, { resolution: 'preview', pose: o.pose });
+    const r = await refineInWorker(previews.map((f) => ({ id: f.id, image: f.image!, quat: f.quat, focalPx: f.focalPx })));
+    refinedQuats = r.quats;
+    refinedFocalScale = r.focalPx / previews[0]!.focalPx;
+    frames.forEach((f, k) => {
+      f.quat = r.quats[k]!;
+      f.focalPx *= refinedFocalScale;
+    });
+    if (previews !== frames) previews.forEach((f) => f.image?.close());
+    refined = {
+      reprojBeforeMedianDeg: pct(r.residualsBeforeDeg, 0.5),
+      reprojBeforeP95Deg: pct(r.residualsBeforeDeg, 0.95),
+      reprojMedianDeg: pct(r.residualsAfterDeg, 0.5),
+      reprojP95Deg: pct(r.residualsAfterDeg, 0.95),
+      matchCount: r.matchCount,
+      pairsMatched: r.pairs.filter((p) => p.inliers >= 12).length,
+      pairsTried: r.pairs.length,
+      minKeypoints: Math.min(...r.keypoints),
+      focalScale: refinedFocalScale,
+      refineMs: r.ms.match + r.ms.ba,
+      refineLoadMs: r.ms.load,
+      weakPairs: r.pairs.filter((p) => p.inliers < 12).map((p) => `${fx.poses[p.i]!.targetId}~${fx.poses[p.j]!.targetId}:${p.inliers}`),
+    };
+  }
+
   status.textContent = `stitching ${o.fixture}`;
-  const out = stitchPreview(frames, { width: o.width, blender: o.blender });
-  frames.forEach((f) => f.image.close());
+  const out = await stitchEquirect(frames, { width: o.width, blender: o.blender, bandHeight: o.bandHeight });
+  frames.forEach((f) => f.image?.close());
   const metrics = computeMetrics(out);
 
   const pano: Image = { width: out.width, height: out.height, data: out.rgba };
@@ -134,7 +178,7 @@ async function run(o: RunOptions) {
     if (gt) truth = compareToTruth(out, gt);
   }
   status.textContent = 'done';
-  return { metrics: { ...metrics, ...truth, stitchMs: out.ms, loadMs }, images };
+  return { metrics: { ...metrics, ...truth, ...refined, stitchMs: out.ms, loadMs }, images, refinedQuats };
 }
 
 declare global {

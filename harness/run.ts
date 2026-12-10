@@ -6,7 +6,7 @@
  *   pnpm stitch --pose quatTrue         # synthetic: stitch with ground-truth poses
  *   pnpm stitch --update-baseline       # accept current metrics as baseline
  *
- * Options: --width 4096  --resolution preview|full  --blender feather|average|nearest
+ * Options: --width 4096  --resolution preview|full  --blender feather|average|nearest  --stitcher preview|refined
  *          --true-focal (synthetic: use true focal length)
  *
  * Writes out/<fixture>/{stitch.jpg, seams.png, crop-N.jpg, zenith.jpg, nadir.jpg, metrics.json}
@@ -68,6 +68,9 @@ const DIRECTION: Record<string, 'lower' | 'higher'> = {
   gtPSNR: 'higher',
   holeZenith: 'lower',
   holeNadir: 'lower',
+  reprojMedianDeg: 'lower',
+  reprojP95Deg: 'lower',
+  poseErrMeanDeg: 'lower',
 };
 /** Relative tolerance before a change counts as a regression. */
 const TOLERANCE = 0.02;
@@ -83,7 +86,13 @@ async function main() {
     : readdirSync('fixtures').filter((d) => existsSync(join('fixtures', d, 'poses.json')));
   if (!fixtures.length) throw new Error('no fixtures (see fixtures/README.md, or run `pnpm synth`)');
 
-  const variant = [flags.pose === 'quatTrue' ? 'truepose' : '', flags['true-focal'] ? 'truefocal' : '']
+  const variant = [
+    flags.stitcher === 'refined' ? 'refined' : '',
+    flags.pose === 'quatTrue' ? 'truepose' : '',
+    flags['true-focal'] ? 'truefocal' : '',
+    flags.resolution === 'full' ? 'full' : '',
+    flags.width && Number(flags.width) !== 4096 ? `w${flags.width}` : '',
+  ]
     .filter(Boolean)
     .join('-');
 
@@ -108,6 +117,8 @@ async function main() {
         pose: (flags.pose as RunOptions['pose']) ?? 'quat',
         trueFocal: Boolean(flags['true-focal']),
         blender: (flags.blender as RunOptions['blender']) ?? 'feather',
+        stitcher: (flags.stitcher as RunOptions['stitcher']) ?? 'preview',
+        bandHeight: flags.band ? Number(flags.band) : undefined,
       };
       const r = await page.evaluate((o) => window.harness.run(o), opts);
       const outDir = join('out', variant ? `${name}--${variant}` : name);
@@ -118,6 +129,7 @@ async function main() {
         writeFileSync(join(outDir, `${k}.${ext}`), Buffer.from(b64!, 'base64'));
       }
       const poses = JSON.parse(readFileSync(join('fixtures', name, 'poses.json'), 'utf8')) as FixturePoses;
+      if (r.refinedQuats) poses.frames.forEach((f, k) => (f.quat = r.refinedQuats![k]!));
       const metrics: Metrics = { ...r.metrics, ...(poseError(poses) ?? {}), options: opts };
       writeFileSync(join(outDir, 'metrics.json'), JSON.stringify(metrics, null, 2));
 
@@ -125,7 +137,11 @@ async function main() {
       const baselinePath = join('harness', 'baselines', `${name}${variant ? `--${variant}` : ''}.json`);
       const base = existsSync(baselinePath) ? (JSON.parse(readFileSync(baselinePath, 'utf8')) as Metrics) : null;
       console.log(`\n${name}${variant ? ` (${variant})` : ''} → ${outDir}`);
-      const keys = ['coverage', 'overlap', 'holeZenith', 'holeNadir', 'seamErrorRaw', 'seamErrorRawP95', 'gtMAE', 'gtPSNR', 'poseErrMeanDeg', 'poseErrMaxDeg', 'stitchMs'];
+      const keys = [
+        'coverage', 'overlap', 'holeZenith', 'holeNadir', 'seamErrorRaw', 'seamErrorRawP95', 'gtMAE', 'gtPSNR',
+        'poseErrMeanDeg', 'poseErrMaxDeg', 'reprojBeforeMedianDeg', 'reprojMedianDeg', 'reprojP95Deg',
+        'matchCount', 'pairsMatched', 'pairsTried', 'focalScale', 'refineMs', 'stitchMs',
+      ];
       for (const k of keys) {
         if (!(k in metrics)) continue;
         const v = metrics[k] as number;
@@ -142,9 +158,12 @@ async function main() {
       }
       if (flags['update-baseline'] || !base) {
         mkdirSync(join('harness', 'baselines'), { recursive: true });
-        const { options: _o, worstTiles: _w, ...keep } = metrics as Record<string, unknown>;
+        const { options: _o, worstTiles: _w, weakPairs: _p, ...keep } = metrics as Record<string, unknown>;
         writeFileSync(baselinePath, JSON.stringify(keep, null, 2) + '\n');
         console.log(`  baseline ${base ? 'updated' : 'created'}: ${baselinePath}`);
+      }
+      if (Array.isArray(metrics.weakPairs) && metrics.weakPairs.length) {
+        console.log(`  weak pairs (<12 inliers): ${(metrics.weakPairs as string[]).length}`);
       }
     }
   } finally {
