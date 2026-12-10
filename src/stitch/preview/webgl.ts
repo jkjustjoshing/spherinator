@@ -13,6 +13,7 @@
  * A second target accumulates count / Σluma / Σluma² for seam statistics.
  */
 import { DEG, qconj, qrotate, qtoMat3 } from '../../math/quat';
+import { VIEW_DIR_GLSL } from '../proxy';
 import type { Blender, DecodeSize, StitchFrame, StitchOptions, StitchOutput } from '../types';
 
 const VS = `#version 300 es
@@ -28,6 +29,7 @@ precision highp float;
 uniform sampler2D img;
 uniform mat3 worldToCam;
 uniform vec3 origin;
+uniform float floorDepth;
 uniform vec2 imgSize;
 uniform float focal;
 uniform vec2 outSize;
@@ -41,12 +43,13 @@ layout(location = 0) out vec4 accum;
 layout(location = 1) out vec4 moments;
 layout(location = 2) out vec4 lowAccum;
 const float PI = 3.141592653589793;
+${VIEW_DIR_GLSL}
 void main() {
   vec2 uv = vec2(gl_FragCoord.x, gl_FragCoord.y + rowOffset) / outSize;
   float yaw = (uv.x - 0.5) * 2.0 * PI;
   float pitch = (0.5 - uv.y) * PI;
   vec3 d = vec3(sin(yaw) * cos(pitch), cos(yaw) * cos(pitch), sin(pitch));
-  vec3 c = worldToCam * (d - origin);
+  vec3 c = worldToCam * viewDir(d, origin, floorDepth);
   if (c.z >= -1e-4) discard;
   vec2 p = vec2(focal * c.x / -c.z, -focal * c.y / -c.z) + imgSize * 0.5;
   if (p.x < 0.0 || p.y < 0.0 || p.x > imgSize.x || p.y > imgSize.y) discard;
@@ -294,6 +297,7 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
       // qtoMat3 is row-major; transpose=true converts to GLSL's column-major.
       gl.uniformMatrix3fv(u('worldToCam'), true, qtoMat3(qconj(f.quat)));
       gl.uniform3fv(u('origin'), f.origin ?? [0, 0, 0]);
+      gl.uniform1f(u('floorDepth'), f.origin && f.floor !== undefined ? f.floor : 0);
       gl.uniform2f(u('imgSize'), f.width, f.height);
       gl.uniform1f(u('focal'), f.focalPx);
       // Low band ≈ box blur of LOW_BAND_DEG: pick the mip whose texel spans it.

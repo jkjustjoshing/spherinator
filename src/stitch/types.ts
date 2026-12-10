@@ -21,11 +21,12 @@ export interface StitchFrame {
   /** Focal length in this image's pixels. Principal point = image center. */
   focalPx: number;
   /**
-   * Camera center in units of the proxy-sphere radius (world frame). The
-   * scene is assumed to lie on that sphere around the pivot, so this frame
-   * sees output direction d along d − origin. Omit for a pure rotation.
+   * Camera center (world frame, proxy units) when the lens moved between
+   * shots; omit for a pure rotation. See src/stitch/proxy.ts.
    */
   origin?: Vec3;
+  /** Proxy floor depth (proxy units), same for every frame. See proxy.ts. */
+  floor?: number;
   /** Per-channel exposure gain (stage hook; identity until gain compensation lands). */
   gain?: [number, number, number];
 }

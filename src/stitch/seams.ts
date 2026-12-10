@@ -21,6 +21,7 @@
 import { type Quat, type Vec3, qconj, qtoMat3 } from '../math/quat';
 import { dirFromEquirect } from './equirect';
 import { FlowGraph } from './maxflow';
+import { viewDir } from './proxy';
 import { smallPixels } from './gain';
 
 export interface SeamFrame {
@@ -32,8 +33,9 @@ export interface SeamFrame {
   /** Focal in this small image's pixels. */
   focalPx: number;
   gain?: [number, number, number];
-  /** See StitchFrame.origin. */
+  /** See StitchFrame.origin / floor. */
   origin?: Vec3;
+  floor?: number;
 }
 
 export interface SeamOptions {
@@ -104,8 +106,7 @@ export function computeSeams(frames: SeamFrame[], opts: SeamOptions = {}): SeamR
       for (let k = 0; k < frames.length; k++) {
         const f = frames[k]!;
         const m = mats[k]!;
-        const o = f.origin;
-        const d: Vec3 = o ? [d0[0] - o[0], d0[1] - o[1], d0[2] - o[2]] : d0;
+        const d = viewDir(d0, f);
         const cx = m[0]! * d[0] + m[1]! * d[1] + m[2]! * d[2];
         const cy = m[3]! * d[0] + m[4]! * d[1] + m[5]! * d[2];
         const cz = m[6]! * d[0] + m[7]! * d[1] + m[8]! * d[2];
@@ -304,7 +305,9 @@ export function computeSeams(frames: SeamFrame[], opts: SeamOptions = {}): SeamR
   const fin = energy();
 
   // --- Soft masks: box-blur the label indicator twice (≈ tent).
-  const r = opts.blur ?? 2;
+  // Narrow: with parallax-aware geometry the cuts land on aligned content, and
+  // the low band already hides exposure steps; wider blends show ghosts.
+  const r = opts.blur ?? 1;
   const cache = new Map<number, Uint8Array>();
   const mask = (k: number): Uint8Array => {
     const hit = cache.get(k);
@@ -365,13 +368,14 @@ export type SeamImageFrame = {
   focalPx: number;
   gain?: [number, number, number];
   origin?: Vec3;
+  floor?: number;
 };
 
 /** Downscale decoded frames to the small copies seam finding works on. */
 export function seamFrames(frames: SeamImageFrame[]): SeamFrame[] {
   return frames.map((f) => {
     const sp = smallPixels(f.image, 384);
-    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
+    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin, floor: f.floor };
   });
 }
 

@@ -9,6 +9,7 @@
  */
 import { type Quat, type Vec3, qconj, qrotate } from '../math/quat';
 import { choleskySolve } from './refine/ba';
+import { viewDir } from './proxy';
 
 export interface GainFrame {
   /** Small RGBA copy of the frame (e.g. 256px long side). */
@@ -18,8 +19,9 @@ export interface GainFrame {
   quat: Quat;
   /** Focal in this small image's pixels. */
   focalPx: number;
-  /** See StitchFrame.origin. */
+  /** See StitchFrame.origin / floor. */
   origin?: Vec3;
+  floor?: number;
 }
 
 export interface GainOptions {
@@ -63,8 +65,7 @@ export function computeGains(frames: GainFrame[], opts: GainOptions = {}): Gain[
     seen.length = 0;
     for (let k = 0; k < n; k++) {
       const f = frames[k]!;
-      const o = f.origin;
-      const c = qrotate(inv[k]!, o ? [d[0] - o[0], d[1] - o[1], d[2] - o[2]] : d);
+      const c = qrotate(inv[k]!, viewDir(d, f));
       if (c[2] >= -1e-6) continue;
       const x = f.width / 2 + (f.focalPx * c[0]) / -c[2];
       const y = f.height / 2 - (f.focalPx * c[1]) / -c[2];
@@ -130,13 +131,13 @@ export function smallPixels(img: ImageBitmap, longSide = 256): { pixels: Uint8Cl
 
 /** Compute gains for stitch frames from their (already decoded) images. */
 export function gainsForImages(
-  frames: { image: ImageBitmap; quat: Quat; focalPx: number; origin?: Vec3 }[],
+  frames: { image: ImageBitmap; quat: Quat; focalPx: number; origin?: Vec3; floor?: number }[],
   opts?: GainOptions,
 ): Gain[] {
   return computeGains(
     frames.map((f) => {
       const sp = smallPixels(f.image);
-      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), origin: f.origin };
+      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), origin: f.origin, floor: f.floor };
     }),
     opts,
   );

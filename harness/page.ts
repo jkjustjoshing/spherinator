@@ -143,6 +143,7 @@ async function run(o: RunOptions) {
     frames.forEach((f, k) => {
       f.quat = r.quats[k]!;
       f.origin = r.origins[k];
+      f.floor = r.floor;
       f.focalPx *= refinedFocalScale;
     });
     if (previews !== frames) previews.forEach((f) => f.image?.close());
@@ -153,7 +154,7 @@ async function run(o: RunOptions) {
       reprojRotOnlyP95Deg: pct(r.residualsRotationDeg, 0.95),
       lensOffsetCm: Math.hypot(...r.offset) * 100,
       lensOffset: r.offset.map((v) => Math.round(v * 1000) / 10).join(',') as unknown as number,
-      medianDepthM: r.medianDepth,
+      floorM: r.floorM ?? NaN,
       parallaxCostBefore: r.parallaxCost?.[0] ?? NaN,
       parallaxCostAfter: r.parallaxCost?.[1] ?? NaN,
       reprojMedianDeg: pct(r.residualsAfterDeg, 0.5),
@@ -185,6 +186,7 @@ async function run(o: RunOptions) {
         quat: frames[k]!.quat,
         focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
         origin: frames[k]!.origin,
+        floor: frames[k]!.floor,
       })),
     );
     if (small !== frames) small.forEach((f) => f.image?.close());
@@ -210,6 +212,7 @@ async function run(o: RunOptions) {
         focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
         gain: frames[k]!.gain,
         origin: frames[k]!.origin,
+        floor: frames[k]!.floor,
       })),
       o.seamOpts,
     );
