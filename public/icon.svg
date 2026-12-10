@@ -4,14 +4,25 @@
       <stop offset="0" stop-color="#f4faf6"/>
       <stop offset="1" stop-color="#d6e8dd"/>
     </linearGradient>
+    <linearGradient id="ball" x1="0.2" y1="0.1" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#2fb487"/>
+      <stop offset="0.55" stop-color="#0e8a63"/>
+      <stop offset="1" stop-color="#2b8fe0"/>
+    </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
   <g transform="translate(256 256) scale(1) translate(-256 -256)">
-    <g fill="none" stroke="#0e8a63" stroke-width="20" stroke-linecap="round">
-      <circle cx="256" cy="256" r="156"/>
-      <ellipse cx="256" cy="256" rx="156" ry="54"/>
-      <ellipse cx="256" cy="256" rx="62" ry="156"/>
+    <!-- Viewfinder corners framing the sphere -->
+    <g fill="none" stroke="#0b6b4d" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M96 170 V120 a24 24 0 0 1 24 -24 H170"/>
+      <path d="M342 96 H392 a24 24 0 0 1 24 24 V170"/>
+      <path d="M416 342 V392 a24 24 0 0 1 -24 24 H342"/>
+      <path d="M170 416 H120 a24 24 0 0 1 -24 -24 V342"/>
     </g>
-    <circle cx="366" cy="146" r="40" fill="#2b8fe0" stroke="#ffffff" stroke-width="14"/>
+    <circle cx="256" cy="256" r="118" fill="url(#ball)"/>
+    <g fill="none" stroke="#ffffff" stroke-width="10">
+      <ellipse cx="256" cy="256" rx="118" ry="36" stroke-opacity="0.55"/>
+      <ellipse cx="256" cy="256" rx="44" ry="118" stroke-opacity="0.35"/>
+    </g>
   </g>
 </svg>

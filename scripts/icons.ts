@@ -15,6 +15,8 @@ import { chromium } from '@playwright/test';
 const BG_TOP = '#f4faf6';
 const BG_BOTTOM = '#d6e8dd';
 const GREEN = '#0e8a63';
+const GREEN_LIGHT = '#2fb487';
+const DEEP = '#0b6b4d';
 const SKY = '#2b8fe0';
 
 /** Artwork in a 512 box; `scale` shrinks it around the center (maskable safe zone). */
@@ -26,31 +28,47 @@ function svg({ rounded, scale = 1 }: { rounded: boolean; scale?: number }): stri
       <stop offset="0" stop-color="${BG_TOP}"/>
       <stop offset="1" stop-color="${BG_BOTTOM}"/>
     </linearGradient>
+    <linearGradient id="ball" x1="0.2" y1="0.1" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="${GREEN_LIGHT}"/>
+      <stop offset="0.55" stop-color="${GREEN}"/>
+      <stop offset="1" stop-color="${SKY}"/>
+    </linearGradient>
   </defs>
   <rect width="512" height="512" rx="${rounded ? 112 : 0}" fill="url(#bg)"/>
   <g transform="${t}">
-    <g fill="none" stroke="${GREEN}" stroke-width="20" stroke-linecap="round">
-      <circle cx="256" cy="256" r="156"/>
-      <ellipse cx="256" cy="256" rx="156" ry="54"/>
-      <ellipse cx="256" cy="256" rx="62" ry="156"/>
+    <!-- Viewfinder corners framing the sphere -->
+    <g fill="none" stroke="${DEEP}" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M96 170 V120 a24 24 0 0 1 24 -24 H170"/>
+      <path d="M342 96 H392 a24 24 0 0 1 24 24 V170"/>
+      <path d="M416 342 V392 a24 24 0 0 1 -24 24 H342"/>
+      <path d="M170 416 H120 a24 24 0 0 1 -24 -24 V342"/>
     </g>
-    <circle cx="366" cy="146" r="40" fill="${SKY}" stroke="#ffffff" stroke-width="14"/>
+    <circle cx="256" cy="256" r="118" fill="url(#ball)"/>
+    <g fill="none" stroke="#ffffff" stroke-width="10">
+      <ellipse cx="256" cy="256" rx="118" ry="36" stroke-opacity="0.55"/>
+      <ellipse cx="256" cy="256" rx="44" ry="118" stroke-opacity="0.35"/>
+    </g>
   </g>
 </svg>
 `;
 }
 
-/** 1200x630 social share card: icon artwork beside the name and tagline. */
+/** 1200x630 social share card: icon beside the name, tagline, and selling points. */
 function shareCard(): string {
-  const icon = svg({ rounded: true }).replace('<svg ', '<svg width="360" height="360" ');
-  return `<div style="width:1200px;height:630px;box-sizing:border-box;display:flex;align-items:center;gap:72px;padding:0 96px;
+  const icon = svg({ rounded: true }).replace('<svg ', '<svg width="340" height="340" ');
+  const chip = (text: string) =>
+    `<div style="padding:12px 22px;border-radius:999px;background:rgba(14,138,99,0.12);color:#0b7553;font-size:26px;font-weight:600;white-space:nowrap">${text}</div>`;
+  return `<div style="width:1200px;height:630px;box-sizing:border-box;display:flex;align-items:center;gap:64px;padding:0 80px;
     background:linear-gradient(135deg, ${BG_TOP} 0%, ${BG_BOTTOM} 100%);
     font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,system-ui,sans-serif;color:#13261d">
   <div style="flex:none;filter:drop-shadow(0 24px 48px rgba(20,45,32,0.18))">${icon}</div>
-  <div style="display:flex;flex-direction:column;gap:20px">
-    <div style="font-size:92px;font-weight:800;letter-spacing:-0.03em;line-height:1">Spherinator</div>
-    <div style="font-size:40px;font-weight:500;line-height:1.25;color:#557064">Take 360° photo spheres<br/>right from your phone.</div>
-    <div style="margin-top:16px;font-size:30px;font-weight:700;color:${GREEN}">spherinator.app</div>
+  <div style="display:flex;flex-direction:column;gap:20px;min-width:0">
+    <div style="font-size:88px;font-weight:800;letter-spacing:-0.03em;line-height:1">Spherinator</div>
+    <div style="font-size:40px;font-weight:500;line-height:1.25;color:#557064">Make 360° photo spheres<br/>right in your browser.</div>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;margin-top:8px">
+      ${chip('Nothing to install')}${chip('Photos never leave your phone')}${chip('Free and no ads')}
+    </div>
+    <div style="margin-top:6px;font-size:28px;font-weight:700;color:${GREEN}">spherinator.app</div>
   </div>
 </div>`;
 }

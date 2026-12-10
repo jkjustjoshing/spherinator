@@ -178,7 +178,7 @@ export class ListScreen {
 async function shareApp(): Promise<void> {
   const data: ShareData = {
     title: 'Spherinator',
-    text: 'Take 360° photo spheres right from your phone.',
+    text: 'Make 360° photo spheres right in your browser. Free, nothing to install, and your photos never leave your phone.',
     url: APP_URL,
   };
   if (navigator.share && (navigator.canShare?.(data) ?? true)) {
