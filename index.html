@@ -1,455 +1,110 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Sphere Capture</title>
-<style>
-  :root{
-    --ink: #070a0f;
-    --panel: rgba(7,10,15,0.72);
-    --panel-solid: #0d131c;
-    --line: rgba(255,255,255,0.12);
-    --cyan: #4CE0D2;
-    --amber: #FFB238;
-    --amber-dim: rgba(255,178,56,0.35);
-    --text: #EAF2F1;
-    --text-dim: #7C8B92;
-    --mono: 'JetBrains Mono', 'SF Mono', 'Courier New', monospace;
-  }
-  *{ box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html,body{
-    margin:0; padding:0; width:100%; height:100%;
-    background:var(--ink); color:var(--text);
-    font-family:var(--mono);
-    overflow:hidden; overscroll-behavior:none;
-  }
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#070a0f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Spherinator" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <title>Spherinator</title>
+  </head>
+  <body>
+    <div id="start">
+      <h1>Spherinator</h1>
+      <ul class="coach">
+        <li>Hold the phone <b>upright in portrait</b>.</li>
+        <li><b>Pivot the phone</b> around a fixed point, elbows tucked in. Don't swing it around your body.</li>
+        <li>Turn to each marker and <b>hold still</b>. It captures automatically.</li>
+        <li>Order: the horizon ring, then up, then down, then straight up and straight down.</li>
+        <li>Avoid pointing straight at the sun.</li>
+      </ul>
+      <button id="start-btn" type="button">Begin capture</button>
+      <div id="start-err" role="alert"></div>
+      <section id="sessions" hidden>
+        <h2>Saved sessions</h2>
+        <ul id="session-list"></ul>
+        <p id="storage-info"></p>
+      </section>
+      <div class="version" id="version"></div>
+    </div>
 
-  /* ---------- Camera layer ---------- */
-  #video{
-    position:fixed; inset:0; width:100%; height:100%;
-    object-fit:cover; background:#000;
-  }
-  #camera-mask{
-    position:fixed; inset:0;
-    background: radial-gradient(ellipse at center, transparent 45%, rgba(0,0,0,0.55) 100%);
-    pointer-events:none;
-  }
+    <video id="video" autoplay playsinline muted></video>
+    <div id="camera-mask"></div>
 
-  /* ---------- 3D world ---------- */
-  #stage{
-    position:fixed; inset:0;
-    perspective: 900px;
-    perspective-origin: 50% 50%;
-    pointer-events:none;
-  }
-  #world{
-    position:absolute; top:50%; left:50%;
-    width:0; height:0;
-    transform-style: preserve-3d;
-    transform: rotateX(0deg) rotateY(0deg);
-    will-change: transform;
-  }
-  .marker{
-    position:absolute; top:0; left:0;
-    width:56px; height:56px; margin:-28px 0 0 -28px;
-    transform-style: preserve-3d;
-  }
-  .marker .ring{
-    width:100%; height:100%; border-radius:50%;
-    border:2px solid var(--amber-dim);
-    display:flex; align-items:center; justify-content:center;
-    background: rgba(255,178,56,0.06);
-    transition: border-color .15s ease, background .15s ease, transform .15s ease;
-  }
-  .marker .dot{
-    width:8px; height:8px; border-radius:50%;
-    background: var(--amber-dim);
-    transition: background .15s ease;
-  }
-  .marker.done .ring{
-    border-color: rgba(76,224,210,0.5);
-    background: rgba(76,224,210,0.08);
-  }
-  .marker.done .dot{ background: var(--cyan); }
-  .marker.active .ring{
-    border-color: var(--cyan);
-    background: rgba(76,224,210,0.14);
-    transform: scale(1.15);
-    box-shadow: 0 0 24px rgba(76,224,210,0.35);
-  }
-  .marker.active .dot{ background: var(--cyan); }
+    <div id="markers"></div>
 
-  /* ---------- HUD ---------- */
-  #hud-top{
-    position:fixed; top:0; left:0; right:0;
-    padding: max(14px, env(safe-area-inset-top)) 16px 12px;
-    display:flex; justify-content:space-between; align-items:flex-start;
-    background: linear-gradient(to bottom, rgba(0,0,0,0.55), transparent);
-    z-index:5;
-  }
-  .hud-label{
-    font-size:10px; letter-spacing:0.14em; text-transform:uppercase;
-    color:var(--text-dim); margin-bottom:2px;
-  }
-  .hud-value{ font-size:15px; color:var(--text); font-variant-numeric: tabular-nums; }
-  .hud-value.accent{ color:var(--cyan); }
+    <div id="reticle" aria-hidden="true"></div>
+    <div id="horizon" aria-hidden="true"></div>
+    <div id="arrow" aria-hidden="true"></div>
+    <div id="flash" aria-hidden="true"></div>
 
-  #progress-track{
-    position:fixed; left:16px; right:16px; top:64px;
-    height:2px; background: var(--line); z-index:5;
-    border-radius:2px; overflow:hidden;
-  }
-  #progress-fill{
-    height:100%; width:0%; background: var(--cyan);
-    transition: width .25s ease;
-  }
+    <div id="hud-top">
+      <div>
+        <div class="hud-label">Yaw</div>
+        <div class="hud-value" id="yaw-val">--°</div>
+      </div>
+      <div>
+        <div class="hud-label">Pitch</div>
+        <div class="hud-value" id="pitch-val">--°</div>
+      </div>
+      <div>
+        <div class="hud-label">Roll</div>
+        <div class="hud-value" id="roll-val">--°</div>
+      </div>
+      <div style="text-align: right">
+        <div class="hud-label">Captured</div>
+        <div class="hud-value accent" id="captured-val">0 / 0</div>
+      </div>
+    </div>
+    <div id="progress-track"><div id="progress-fill"></div></div>
 
-  #hud-bottom{
-    position:fixed; left:0; right:0; bottom:0;
-    padding: 14px 16px max(18px, env(safe-area-inset-bottom));
-    background: linear-gradient(to top, rgba(0,0,0,0.65), transparent);
-    z-index:5;
-    display:flex; flex-direction:column; gap:12px; align-items:center;
-  }
-  #status-line{
-    font-size:12px; color:var(--text-dim); letter-spacing:0.02em;
-    text-align:center; min-height:16px;
-  }
-  #shutter-row{
-    display:flex; align-items:center; justify-content:center; gap:24px;
-    width:100%;
-  }
-  #shutter{
-    width:64px; height:64px; border-radius:50%;
-    border:3px solid var(--text);
-    background: transparent;
-    position:relative;
-  }
-  #shutter::after{
-    content:''; position:absolute; inset:5px; border-radius:50%;
-    background: var(--text);
-    transition: background .15s ease, inset .15s ease;
-  }
-  #shutter.ready::after{ background: var(--cyan); }
-  #shutter:active::after{ inset:10px; }
+    <div id="hud-bottom">
+      <div id="status-line">Turn to the highlighted marker</div>
+      <div id="shutter-row">
+        <div id="count-chip">0 / 0</div>
+        <button id="shutter" type="button" aria-label="Capture"></button>
+        <div class="hud-actions">
+          <button id="view-btn" class="chip-btn" type="button" disabled>View</button>
+          <button id="export-btn" class="chip-btn" type="button" disabled>Export</button>
+        </div>
+      </div>
+    </div>
 
-  #count-chip{
-    font-size:12px; color:var(--text); background: var(--panel);
-    border:1px solid var(--line); border-radius:20px;
-    padding:6px 12px; font-variant-numeric: tabular-nums;
-    min-width:64px; text-align:center;
-  }
+    <div id="done-banner" class="sheet">
+      <h2>Sphere complete</h2>
+      <p>All targets captured. Export the session as a fixture zip for stitching.</p>
+      <button id="done-view-btn" type="button" class="primary">View sphere</button>
+      <button id="done-export-btn" type="button">Export fixture</button>
+      <button id="restart-btn" type="button">Capture again</button>
+      <button id="done-close-btn" type="button">Back to camera</button>
+    </div>
 
-  /* ---------- Start screen ---------- */
-  #start{
-    position:fixed; inset:0; z-index:20;
-    background: var(--ink);
-    display:flex; flex-direction:column; align-items:center; justify-content:center;
-    padding:32px; text-align:center; gap:22px;
-  }
-  #start h1{
-    font-size:20px; font-weight:600; letter-spacing:0.02em; margin:0;
-    color:var(--text);
-  }
-  #start p{
-    font-size:13px; color:var(--text-dim); line-height:1.6; margin:0; max-width:320px;
-  }
-  #start-btn{
-    font-family:var(--mono); font-size:13px; letter-spacing:0.08em; text-transform:uppercase;
-    color:var(--ink); background:var(--cyan);
-    border:none; border-radius:8px; padding:14px 28px;
-    cursor:pointer;
-  }
-  #start-err{ font-size:12px; color:var(--amber); max-width:320px; }
+    <div id="export-sheet" class="sheet">
+      <h2>Export fixture</h2>
+      <p id="export-status">Packaging…</p>
+      <button id="share-btn" type="button" class="primary" hidden>Share / Save to Files</button>
+      <button id="download-btn" type="button" hidden>Download zip</button>
+      <button id="export-close-btn" type="button">Close</button>
+    </div>
 
-  /* ---------- Thumbnail strip ---------- */
-  #strip{
-    position:fixed; top:0; left:0; right:0; z-index:6;
-    display:flex; gap:4px; padding:4px 4px 0;
-    overflow-x:auto;
-    margin-top: env(safe-area-inset-top);
-    pointer-events:none;
-  }
-  #strip img{
-    width:34px; height:34px; object-fit:cover; border-radius:4px;
-    border:1px solid var(--line); opacity:0.85;
-  }
+    <div id="viewer-sheet">
+      <div id="viewer"></div>
+      <div id="viewer-status"></div>
+      <button id="viewer-close" type="button" aria-label="Close viewer">✕</button>
+    </div>
 
-  #done-banner{
-    position:fixed; inset:0; z-index:15; display:none;
-    align-items:center; justify-content:center;
-    background: rgba(7,10,15,0.85);
-    flex-direction:column; gap:14px; text-align:center; padding:32px;
-  }
-  #done-banner.show{ display:flex; }
-  #done-banner h2{ color:var(--cyan); margin:0; font-size:18px; }
-  #done-banner p{ color:var(--text-dim); font-size:13px; max-width:280px; margin:0; }
-  #done-banner button{
-    font-family:var(--mono); font-size:12px; letter-spacing:0.08em; text-transform:uppercase;
-    color:var(--text); background:transparent; border:1px solid var(--line);
-    border-radius:8px; padding:10px 20px; margin-top:6px;
-  }
-</style>
-</head>
-<body>
+    <div id="rotate-warning">Rotate to portrait</div>
+    <div id="toast" hidden>
+      <span>Update available</span><button id="toast-btn" type="button">Reload</button>
+    </div>
 
-<div id="start">
-  <h1>Sphere Capture</h1>
-  <p>Move your phone to align each marker, and it will capture automatically. Best used outdoors or in a large room, held at arm's length, rotating slowly in place.</p>
-  <button id="start-btn">Begin Capture</button>
-  <div id="start-err"></div>
-</div>
-
-<video id="video" autoplay playsinline muted></video>
-<div id="camera-mask"></div>
-
-<div id="stage"><div id="world"></div></div>
-
-<div id="strip"></div>
-
-<div id="hud-top">
-  <div>
-    <div class="hud-label">Heading</div>
-    <div class="hud-value" id="heading-val">--°</div>
-  </div>
-  <div>
-    <div class="hud-label">Pitch</div>
-    <div class="hud-value" id="pitch-val">--°</div>
-  </div>
-  <div style="text-align:right">
-    <div class="hud-label">Captured</div>
-    <div class="hud-value accent" id="captured-val">0 / 0</div>
-  </div>
-</div>
-<div id="progress-track"><div id="progress-fill"></div></div>
-
-<div id="hud-bottom">
-  <div id="status-line">Rotate slowly to find the nearest marker</div>
-  <div id="shutter-row">
-    <div id="count-chip">0 / 0</div>
-    <button id="shutter" aria-label="Capture"></button>
-    <div style="width:64px"></div>
-  </div>
-</div>
-
-<div id="done-banner">
-  <h2>Sphere Complete</h2>
-  <p>All target points captured. In the full app this hands off to stitching.</p>
-  <button id="restart-btn">Capture Again</button>
-</div>
-
-<canvas id="canvas" style="display:none"></canvas>
-
-<script>
-(function(){
-  'use strict';
-
-  // ---------- Target grid definition ----------
-  // yaw: 0-359 (0 = wherever user starts facing), pitch: -90..90
-  const RADIUS = 420; // px, controls apparent marker spacing
-  const YAW_STEPS = 8;              // horizon ring density
-  const ROWS = [-30, 0, 30];        // pitch rings (deg)
-  const targets = [];
-  ROWS.forEach(pitch => {
-    for (let i = 0; i < YAW_STEPS; i++){
-      targets.push({ yaw: (360 / YAW_STEPS) * i, pitch, done:false, el:null });
-    }
-  });
-  // zenith + nadir
-  targets.push({ yaw:0, pitch:85, done:false, el:null, pole:true });
-  targets.push({ yaw:0, pitch:-85, done:false, el:null, pole:true });
-
-  const TOTAL = targets.length;
-  const ALIGN_THRESHOLD_DEG = 14;
-
-  // ---------- DOM refs ----------
-  const world = document.getElementById('world');
-  const video = document.getElementById('video');
-  const canvas = document.getElementById('canvas');
-  const startScreen = document.getElementById('start');
-  const startBtn = document.getElementById('start-btn');
-  const startErr = document.getElementById('start-err');
-  const headingVal = document.getElementById('heading-val');
-  const pitchVal = document.getElementById('pitch-val');
-  const capturedVal = document.getElementById('captured-val');
-  const countChip = document.getElementById('count-chip');
-  const progressFill = document.getElementById('progress-fill');
-  const statusLine = document.getElementById('status-line');
-  const shutter = document.getElementById('shutter');
-  const strip = document.getElementById('strip');
-  const doneBanner = document.getElementById('done-banner');
-  const restartBtn = document.getElementById('restart-btn');
-
-  // ---------- Build marker DOM ----------
-  targets.forEach(t => {
-    const m = document.createElement('div');
-    m.className = 'marker';
-    m.style.transform =
-      `rotateY(${t.yaw}deg) rotateX(${-t.pitch}deg) translateZ(${RADIUS}px)`;
-    m.innerHTML = '<div class="ring"><div class="dot"></div></div>';
-    world.appendChild(m);
-    t.el = m;
-  });
-
-  countChip.textContent = `0 / ${TOTAL}`;
-  capturedVal.textContent = `0 / ${TOTAL}`;
-
-  // ---------- Orientation state ----------
-  let originYaw = null;      // yaw at start, so "yaw 0" = user's initial facing direction
-  let currentYaw = 0;
-  let currentPitch = 0;
-  let activeTarget = null;
-  let capturedCount = 0;
-  let armed = false; // true once camera+sensors are live
-
-  function angDist(a, b){
-    let d = Math.abs(a - b) % 360;
-    return d > 180 ? 360 - d : d;
-  }
-
-  function handleOrientation(e){
-    let alpha = e.alpha;
-    if (alpha == null) return;
-
-    // iOS gives compass heading via webkitCompassHeading (0 = north, clockwise)
-    let heading;
-    if (typeof e.webkitCompassHeading === 'number'){
-      heading = e.webkitCompassHeading;
-    } else {
-      heading = 360 - alpha; // approximate, device-dependent
-    }
-    const pitch = e.beta || 0; // -180..180, ~0 = upright vertical, varies by hold angle
-
-    if (originYaw === null) originYaw = heading;
-    currentYaw = ((heading - originYaw) + 360) % 360;
-    currentPitch = Math.max(-90, Math.min(90, pitch - 90 <= -180 ? pitch + 90 : pitch - 90));
-    // normalize pitch so 0 = phone held upright facing horizon
-    currentPitch = 90 - Math.abs(pitch);
-    if (pitch < 0) currentPitch = -currentPitch;
-
-    headingVal.textContent = Math.round(currentYaw) + '°';
-    pitchVal.textContent = Math.round(currentPitch) + '°';
-
-    // rotate world opposite to device turn so markers stay fixed in space
-    world.style.transform =
-      `rotateX(${currentPitch}deg) rotateY(${-currentYaw}deg)`;
-
-    updateNearestTarget();
-  }
-
-  function updateNearestTarget(){
-    let nearest = null, nearestDist = Infinity;
-    targets.forEach(t => {
-      if (t.done) return;
-      const yawDist = angDist(currentYaw, t.yaw);
-      const pitchDist = Math.abs(currentPitch - t.pitch);
-      const dist = Math.sqrt(yawDist*yawDist + pitchDist*pitchDist);
-      if (dist < nearestDist){ nearestDist = dist; nearest = t; }
-    });
-
-    targets.forEach(t => t.el.classList.remove('active'));
-    if (nearest){
-      nearest.el.classList.add('active');
-      activeTarget = nearest;
-      if (nearestDist <= ALIGN_THRESHOLD_DEG){
-        shutter.classList.add('ready');
-        statusLine.textContent = 'Aligned — hold still';
-        if (armed) autoCapture(nearest);
-      } else {
-        shutter.classList.remove('ready');
-        statusLine.textContent = nearest.pole
-          ? (nearest.pitch > 0 ? 'Point camera up' : 'Point camera down')
-          : 'Rotate toward the nearest marker';
-      }
-    } else {
-      activeTarget = null;
-      shutter.classList.remove('ready');
-    }
-  }
-
-  let captureLock = false;
-  function autoCapture(target){
-    if (captureLock) return;
-    captureLock = true;
-    doCapture(target);
-    setTimeout(() => { captureLock = false; }, 900); // debounce so it doesn't fire repeatedly
-  }
-
-  function doCapture(target){
-    const w = video.videoWidth, h = video.videoHeight;
-    if (!w || !h) return;
-    canvas.width = 160; canvas.height = 160 * (h/w);
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
-
-    target.done = true;
-    target.el.classList.remove('active');
-    target.el.classList.add('done');
-    // store metadata alongside the frame — in the full app this goes to IndexedDB
-    target.capturedYaw = currentYaw;
-    target.capturedPitch = currentPitch;
-    target.dataUrl = dataUrl;
-
-    capturedCount++;
-    countChip.textContent = `${capturedCount} / ${TOTAL}`;
-    capturedVal.textContent = `${capturedCount} / ${TOTAL}`;
-    progressFill.style.width = (100 * capturedCount / TOTAL) + '%';
-
-    const img = document.createElement('img');
-    img.src = dataUrl;
-    strip.appendChild(img);
-
-    if (navigator.vibrate) navigator.vibrate(30);
-
-    if (capturedCount >= TOTAL){
-      setTimeout(() => doneBanner.classList.add('show'), 400);
-    }
-  }
-
-  shutter.addEventListener('click', () => {
-    if (activeTarget && !activeTarget.done) doCapture(activeTarget);
-  });
-
-  restartBtn.addEventListener('click', () => location.reload());
-
-  // ---------- Start flow: camera + sensor permissions ----------
-  async function begin(){
-    startErr.textContent = '';
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' }, audio: false
-      });
-      video.srcObject = stream;
-    } catch (err){
-      startErr.textContent = 'Camera access failed: ' + err.message;
-      return;
-    }
-
-    // iOS 13+ requires an explicit permission prompt, triggered by user gesture
-    if (typeof DeviceOrientationEvent !== 'undefined' &&
-        typeof DeviceOrientationEvent.requestPermission === 'function'){
-      try {
-        const res = await DeviceOrientationEvent.requestPermission();
-        if (res !== 'granted'){
-          startErr.textContent = 'Motion sensor access denied — capture needs it to place targets.';
-          return;
-        }
-      } catch (err){
-        startErr.textContent = 'Motion permission error: ' + err.message;
-        return;
-      }
-    }
-
-    window.addEventListener('deviceorientation', handleOrientation, true);
-    startScreen.style.display = 'none';
-    armed = true;
-    statusLine.textContent = 'Rotate slowly to find the nearest marker';
-  }
-
-  startBtn.addEventListener('click', begin);
-})();
-</script>
-</body>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

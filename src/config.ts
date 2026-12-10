@@ -1,0 +1,29 @@
+/** Bump on any breaking change to stored/exported data shapes. */
+export const SCHEMA_VERSION = 1;
+
+export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
+
+export const CAPTURE = {
+  /** Max angle between camera axis and target for auto-capture. */
+  alignDeg: 6,
+  /** Max |roll| from level portrait. Ignored near the poles. */
+  rollDeg: 10,
+  /** Roll gate only applies when |pitch| is below this. */
+  rollGateMaxPitchDeg: 60,
+  /** Angular speed must stay below this... */
+  stillDegPerSec: 10,
+  /** ...for this long before auto-capture fires. */
+  stillMs: 150,
+  /** Manual shutter assigns to the nearest uncaptured target within this angle. */
+  manualMaxDeg: 25,
+  jpegQuality: 0.92,
+  previewLongSide: 1024,
+  previewQuality: 0.85,
+} as const;
+
+/**
+ * iPhone 16 main camera, 26mm-equivalent on a 4:3 sensor: FOV across the
+ * LONG side of the frame. Short-side FOV is derived from the actual stream
+ * aspect. First fixture will measure the real (stabilization-cropped) value.
+ */
+export const CAMERA_LONG_SIDE_FOV_DEG = 67.3;

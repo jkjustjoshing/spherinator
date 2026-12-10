@@ -1,0 +1,10 @@
+node_modules
+dist
+dev-dist
+out
+fixtures/*
+!fixtures/README.md
+test-results
+playwright-report
+*.local
+.DS_Store

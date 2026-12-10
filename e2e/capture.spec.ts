@@ -1,0 +1,152 @@
+import { expect, test, type Page } from '@playwright/test';
+import { strFromU8, unzipSync } from 'fflate';
+import { readFileSync } from 'node:fs';
+import { DEFAULT_GRID, buildTargets } from '../src/capture/grid';
+import { DEG, deviceOrientationFromQuat, qfromAxisAngle, qfromDeviceOrientation, qmul } from '../src/math/quat';
+
+/**
+ * Device orientation (W3C) that points an upright-portrait camera at yaw/pitch,
+ * relative to the yaw-zero established by the first event (alpha=0, beta=90).
+ */
+function eulerFor(yaw: number, pitch: number) {
+  return { alpha: -yaw, beta: 90 + pitch, gamma: 0 };
+}
+
+async function holdPose(page: Page, yaw: number, pitch: number, ms: number) {
+  const e = eulerFor(yaw, pitch);
+  await page.evaluate(
+    async ({ e, ms }) => {
+      const end = performance.now() + ms;
+      while (performance.now() < end) {
+        window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', e));
+        await new Promise((r) => setTimeout(r, 16));
+      }
+    },
+    { e, ms },
+  );
+}
+
+test('captures all 30 targets from simulated orientation and exports a fixture', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  await page.goto('/');
+  await page.click('#start-btn');
+  await expect(page.locator('#start')).toBeHidden();
+
+  // First event establishes yaw zero.
+  await holdPose(page, 0, 0, 100);
+
+  const targets = buildTargets(DEFAULT_GRID);
+  let n = 0;
+  for (const t of targets) {
+    await holdPose(page, t.yaw, t.pitch, 700);
+    n++;
+    await expect(page.locator('#count-chip')).toHaveText(`${n} / ${targets.length}`, { timeout: 5000 });
+  }
+
+  await expect(page.locator('#done-banner')).toBeVisible();
+  await page.click('#done-export-btn');
+  await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
+
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
+  expect(download.suggestedFilename()).toMatch(/^spherinator-\d{8}-\d{6}\.zip$/);
+  const zip = unzipSync(new Uint8Array(readFileSync(await download.path())));
+
+  const meta = JSON.parse(strFromU8(zip['meta.json']!));
+  const poses = JSON.parse(strFromU8(zip['poses.json']!));
+  expect(meta.schemaVersion).toBe(1);
+  expect(meta.frameCount).toBe(30);
+  expect(poses.frames).toHaveLength(30);
+  for (const f of poses.frames) {
+    expect(zip[f.file]!.length).toBeGreaterThan(1000);
+    expect(zip[f.preview]!.length).toBeGreaterThan(500);
+    // JPEG magic
+    expect([...zip[f.file]!.slice(0, 2)]).toEqual([0xff, 0xd8]);
+  }
+  expect(errors).toEqual([]);
+});
+
+test('roll gate blocks capture until level', async ({ page }) => {
+  await page.goto('/');
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+
+  // Aim at the yaw-0 equator target but rolled 20° about the view axis.
+  const rolled = qmul(qfromDeviceOrientation(0, 90, 0), qfromAxisAngle([0, 0, 1], 20 * DEG));
+  const e = deviceOrientationFromQuat(rolled);
+  await page.evaluate(async (e) => {
+    const end = performance.now() + 800;
+    while (performance.now() < end) {
+      window.dispatchEvent(new DeviceOrientationEvent('deviceorientation', e));
+      await new Promise((r) => setTimeout(r, 16));
+    }
+  }, e);
+  await expect(page.locator('#status-line')).toHaveText(/Level the phone/);
+  await expect(page.locator('#count-chip')).toHaveText('0 / 30');
+
+  // Level it: captures.
+  await holdPose(page, 0, 0, 700);
+  await expect(page.locator('#count-chip')).toHaveText('1 / 30');
+});
+
+test('preview stitch opens in the viewer with gap markers for missing frames', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+
+  // Capture only the horizon ring.
+  const equator = buildTargets(DEFAULT_GRID).filter((t) => t.pitch === 0);
+  for (const [i, t] of equator.entries()) {
+    await holdPose(page, t.yaw, t.pitch, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+
+  await page.click('#view-btn');
+  await expect(page.locator('#viewer-sheet')).toBeVisible();
+  await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
+  // Upper/lower rings and poles are missing → gap markers exist in the DOM.
+  await expect.poll(async () => page.locator('.gap-marker').count(), { timeout: 10_000 }).toBeGreaterThan(0);
+
+  await page.click('#viewer-close');
+  await expect(page.locator('#viewer-sheet')).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('sessions persist across reloads and can be viewed, exported and deleted', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.locator('#sessions')).toBeHidden();
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+  for (const [i, yaw] of [0, 30].entries()) {
+    await holdPose(page, yaw, 0, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+  // Let the async IndexedDB writes land.
+  await page.waitForTimeout(500);
+
+  await page.reload();
+  const row = page.locator('#session-list li');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('2/30 frames');
+
+  await row.locator('[data-act=view]').click();
+  await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
+  await page.click('#viewer-close');
+
+  await row.locator('[data-act=export]').click();
+  await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
+  const zip = unzipSync(new Uint8Array(readFileSync(await download.path())));
+  expect(JSON.parse(strFromU8(zip['poses.json']!)).frames).toHaveLength(2);
+  await page.click('#export-close-btn');
+
+  page.once('dialog', (d) => void d.accept());
+  await row.locator('[data-act=delete]').click();
+  await expect(page.locator('#sessions')).toBeHidden();
+  expect(errors).toEqual([]);
+});
