@@ -11,7 +11,8 @@ export default defineConfig({
     launchOptions: {
       args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
     },
-    permissions: ['camera', 'accelerometer', 'gyroscope', 'magnetometer'],
+    permissions: ['camera', 'accelerometer', 'gyroscope', 'magnetometer', 'geolocation'],
+    geolocation: { latitude: 37.7599, longitude: -122.4148, accuracy: 12 },
   },
   webServer: {
     command: 'pnpm build && pnpm preview --port 4173 --strictPort',

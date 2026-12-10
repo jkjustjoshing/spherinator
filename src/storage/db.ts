@@ -18,12 +18,37 @@ export const DB_VERSION = 1;
 
 export type SessionStatus = 'capturing' | 'captured' | 'stitched';
 
+/** A GPS fix from the Geolocation API. */
+export interface GeoFix {
+  lat: number;
+  lon: number;
+  /** Metres (95% radius per the Geolocation spec). */
+  accuracy: number;
+  altitude: number | null;
+  /** Wall-clock ms the fix was taken. */
+  at: number;
+}
+
+/** Reverse-geocoded place label, keyed to the coordinates it was looked up for. */
+export interface PlaceInfo {
+  label: string;
+  lat: number;
+  lon: number;
+  fetchedAt: number;
+}
+
 export interface SessionRecord {
   id: string;
   createdAt: number;
   updatedAt: number;
+  /** Time of the latest frame currently in the session (retakes move it). */
+  capturedAt: number;
   status: SessionStatus;
+  /** User-chosen name; unset means "use the computed default". */
   name?: string;
+  /** Latest GPS fix during capture (at or before the final frame). */
+  location?: GeoFix;
+  place?: PlaceInfo;
   grid: GridConfig;
   frameCount: number;
   /** Total bytes of stored frame blobs. */
@@ -44,7 +69,7 @@ export interface FrameRecord extends CapturedFrame {
   appVersion: string;
 }
 
-export type OutputKind = 'preview' | 'refined';
+export type OutputKind = 'preview' | 'refined' | 'thumb';
 
 export interface OutputRecord {
   sessionId: string;
@@ -105,9 +130,39 @@ export class Store {
     return this.db.get('sessions', id);
   }
 
-  /** Newest first. */
+  /** Merge fields into an existing session record. No-op if it's gone. */
+  async updateSession(id: string, patch: Partial<Omit<SessionRecord, 'id'>>): Promise<SessionRecord | undefined> {
+    const tx = this.db.transaction('sessions', 'readwrite');
+    const rec = await tx.store.get(id);
+    if (!rec) return undefined;
+    const next = { ...rec, ...patch, ...stamp };
+    for (const [k, v] of Object.entries(patch)) if (v === undefined) delete (next as Record<string, unknown>)[k];
+    await tx.store.put(next);
+    await tx.done;
+    return next;
+  }
+
+  /** Most recently captured first. */
   async listSessions(): Promise<SessionRecord[]> {
-    return (await this.db.getAllFromIndex('sessions', 'byCreated')).reverse();
+    const all = await this.db.getAll('sessions');
+    return all.sort((a, b) => (b.capturedAt ?? b.createdAt) - (a.capturedAt ?? a.createdAt));
+  }
+
+  /**
+   * Bring stored records up to SCHEMA_VERSION.
+   *  v1 → v2: backfill `capturedAt` from frames; drop sessions with no frames.
+   */
+  async migrate(): Promise<void> {
+    for (const rec of await this.db.getAll('sessions')) {
+      if (rec.schemaVersion >= SCHEMA_VERSION && rec.frameCount > 0) continue;
+      const frames = await this.getFrames(rec.id);
+      if (frames.length === 0) {
+        await this.deleteSession(rec.id);
+        continue;
+      }
+      const { schemaVersion: _v, appVersion: _a, ...rest } = rec;
+      await this.putSession({ ...rest, capturedAt: Math.max(...frames.map((f) => f.capturedAt)) });
+    }
   }
 
   async putFrame(sessionId: string, f: CapturedFrame): Promise<void> {

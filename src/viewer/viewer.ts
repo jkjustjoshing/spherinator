@@ -42,7 +42,7 @@ export async function openSphereViewer(
             id: m.id,
             position: { yaw: `${m.yaw}deg`, pitch: `${m.pitch}deg` },
             html: '<div class="gap-marker">!</div>',
-            size: { width: 36, height: 36 },
+            size: { width: 44, height: 44 },
             anchor: 'center center',
             tooltip: { content: m.tooltip, position: 'top center' },
           })),

@@ -1,6 +1,7 @@
 import type { Quat } from '../math/quat';
 import type { GridConfig } from '../capture/grid';
 import type { RawEuler } from '../capture/pose';
+import type { GeoFix, PlaceInfo } from '../storage/db';
 
 /**
  * On-disk fixture format: a zip (or directory) containing
@@ -12,6 +13,13 @@ export interface FixtureMeta {
   appVersion: string;
   sessionId: string;
   createdAt: string;
+  /** v2+: time of the latest frame. */
+  capturedAt?: string;
+  /** v2+: user-chosen session name. */
+  name?: string;
+  /** v2+: GPS fix during capture. Private: fixtures are gitignored. */
+  location?: GeoFix;
+  place?: PlaceInfo;
   exportedAt: string;
   frameCount: number;
   grid: GridConfig;

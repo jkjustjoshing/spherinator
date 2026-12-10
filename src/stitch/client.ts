@@ -18,9 +18,22 @@ function jobFrames(sess: CaptureSession): JobFrame[] {
   }));
 }
 
-function run<T>(req: StitchRequest, onProgress?: (phase: Phase, fraction: number) => void): Promise<T> {
+function run<T>(
+  req: StitchRequest,
+  onProgress?: (phase: Phase, fraction: number) => void,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
   const worker = new Worker(new URL('./stitch.worker.ts', import.meta.url), { type: 'module' });
   return new Promise<T>((resolve, reject) => {
+    signal?.addEventListener(
+      'abort',
+      () => {
+        worker.terminate();
+        reject(signal.reason);
+      },
+      { once: true },
+    );
     worker.onmessage = (e: MessageEvent<{ type: string; result?: T; error?: string; phase?: Phase; fraction?: number }>) => {
       const m = e.data;
       if (m.type === 'progress') return onProgress?.(m.phase!, m.fraction!);
@@ -37,8 +50,8 @@ function run<T>(req: StitchRequest, onProgress?: (phase: Phase, fraction: number
 }
 
 /** Sensor-pose preview stitch (4096 wide) + coverage gaps. */
-export function stitchPreviewInWorker(sess: CaptureSession, width = 4096): Promise<PreviewRender> {
-  return run({ kind: 'preview', frames: jobFrames(sess), targets: [...sess.targets], width });
+export function stitchPreviewInWorker(sess: CaptureSession, width = 4096, signal?: AbortSignal): Promise<PreviewRender> {
+  return run({ kind: 'preview', frames: jobFrames(sess), targets: [...sess.targets], width }, undefined, signal);
 }
 
 /** Full refined render (8192 wide). */
@@ -46,6 +59,7 @@ export function renderRefinedInWorker(
   sess: CaptureSession,
   onProgress: (phase: Phase, fraction: number) => void,
   width = 8192,
+  signal?: AbortSignal,
 ): Promise<RefinedRender> {
-  return run({ kind: 'refined', frames: jobFrames(sess), width }, onProgress);
+  return run({ kind: 'refined', frames: jobFrames(sess), width }, onProgress, signal);
 }

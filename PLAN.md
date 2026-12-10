@@ -56,16 +56,19 @@ fixtures/       real capture sessions (gitignored — private photos)
 ## 2. Storage
 IndexedDB via `idb`:
 ```
-sessions: { id, createdAt, status: 'capturing'|'captured'|'stitched',
-            gridConfig, deviceMeta (resolution, FOV), name?,
+sessions: { id, createdAt, capturedAt, status: 'capturing'|'captured'|'stitched',
+            gridConfig, deviceMeta (resolution, FOV), name?, location?, place?,
             schemaVersion, appVersion }
 frames:   { sessionId, targetId, quat, timestamp, angVel,
             fullBlob, previewBlob }
-outputs:  { sessionId, kind: 'preview'|'refined', blob, metrics, appVersion }
+outputs:  { sessionId, kind: 'preview'|'refined'|'thumb', blob, metrics, appVersion }
 ```
+- `capturedAt` = time of the latest frame currently in the session (retakes move it); the list sorts on it.
+- `name` is unset until the user renames; the display name is computed (name → place label → capture time).
+- `location` = latest GPS fix (`watchPosition` while capturing, optional); `place` = reverse-geocoded label (BigDataCloud keyless client API), dropped if the location moves >200m.
+- Schema v2 (added the fields above). `Store.migrate()` backfills v1 `capturedAt` from frames and drops 0-frame sessions. Fixture loader accepts v1–v2.
 - **Versioning:** `schemaVersion` (integer, bumped on breaking data changes, drives migrations) + `appVersion` (semver from `package.json`, injected by Vite) on records; IndexedDB `db.version` drives `upgrade()`. Fixture `meta.json` carries both so the harness can reject/migrate old fixtures.
 - `navigator.storage.persist()` requested (best honored when installed to Home Screen).
-- Session list with size shown, deletable (~100MB/session).
 - **No cross-reload resume for MVP** (iOS `alpha` reference resets on reload). Saved frames remain viewable/exportable. Later: resume with re-anchor step.
 
 ## 3. Stitching
@@ -88,9 +91,20 @@ iOS Safari can't lock exposure/WB, so neighbors differ in brightness/color.
 - Built now (zero cost): the gain stage + pluggable blender hooks above, and harness reports `seamErrorRaw` from day one (`seamErrorCompensated` added when gains land).
 - No HDR/bracketing for MVP.
 
+## 3b. App navigation
+Hash router, vanilla DOM (`src/app/router.ts`):
+
+| Route | Screen | Notes |
+|---|---|---|
+| `#/` | Captures list (home) | thumb, name, time, place, badge (Incomplete n/30 · Preview · Refined), size, refine progress; ⋯ menu: View, Rename, Share sphere, Refine, Open in Maps, Export fixture, Delete; Capture button |
+| `#/capture` | Capture | tips + Start (camera, motion, location prompts) → HUD; ✕ exits (confirm if partial). Live viewer (gap → retake), done banner and fixture export are overlays here. Reload → `#/` (no resume) |
+| `#/s/:id` | Stored viewer | title (tap to rename), Share, ⋯ menu; missing id → `#/` + notice |
+
+Transitions: list → capture / viewer push; Done → View sphere **replaces** capture with the viewer, so Back goes to the list. Refinement runs as an app-level job (`src/app/refine-jobs.ts`, one at a time, wake lock), independent of the screen. Share runs refinement first if needed, then adds EXIF (DateTimeOriginal + GPS) to the refined JPEG.
+
 ## 4. Output & Viewer
 - **Output:** JPEG ~q0.9 with **GPano XMP** (`ProjectionType=equirectangular`, full pano dims) injected into APP1 by hand — recognized by Google Photos/Facebook/360 viewers.
-- **Export:** Web Share API (`navigator.share({files})`) → save to Photos; download fallback.
+- **Export:** Web Share API (`navigator.share({files})`) → save to Photos; download fallback. Shared file gets an EXIF APP1 (DateTimeOriginal/OffsetTimeOriginal, GPS) ahead of the GPano XMP, named from the capture's display name.
 - **Nadir:** left as-is for MVP (feet/hand visible). Later: patch/blur.
 - **Viewer:** Photo Sphere Viewer v5, lazy-loaded. Gyroscope plugin for look-around; equirect-tiles adapter for 8192 output; markers plugin to flag low-coverage regions on the post-capture preview → tap to retake.
 
@@ -133,6 +147,7 @@ Status (2026-12-10): 1–4 done (PRs #2, #3, #4, #6), 5 mostly done, 6 gain comp
 4. ✅ **Refinement worker** (iPhone perf/memory check pending) — stock OpenCV.js spike → feature matching + LM bundle adjustment + tiled 8192 output → custom trimmed SIMD build → iPhone perf/memory check.
 5. 🟡 **PWA polish** — done: OpenCV runtime cache, idle-gated update prompt, offline e2e, GPano XMP + Web Share export. Open: PSV/three.js chunk still precached (fine, ~630kB).
 6. 🟡 **Exposure** — gain compensation done. Multiband blending deferred: feather + gains already reaches the oracle seam floor on synthetic data; revisit with real fixtures.
+7. ✅ **App navigation** — captures list as home, rename, GPS + place names, share with EXIF, routes (see 3b).
 
 ## Deviations from the original plan
 - Capture markers are projected in JS from the pose quaternion (not a CSS `matrix3d` world) — same single source of truth, simpler and exact.

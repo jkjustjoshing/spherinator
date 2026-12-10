@@ -27,7 +27,11 @@ function frame(id: string) {
 
 let open: Awaited<ReturnType<typeof openDb>> | null = null;
 
+const fix = { lat: 37.77, lon: -122.42, accuracy: 10, altitude: null, at: 5 };
+let location: typeof fix | null = null;
+
 async function setup() {
+  location = null;
   open?.close();
   await new Promise<void>((res, rej) => {
     const r = indexedDB.deleteDatabase('spherinator');
@@ -41,6 +45,7 @@ async function setup() {
     grid: DEFAULT_GRID,
     device: () => ({ trackSettings: {}, userAgent: 'test', screen: { width: 1, height: 1, devicePixelRatio: 1 } }),
     yawZeroing: () => [0, 0, 0, 1],
+    location: () => location,
   });
   return { store, session, p };
 }
@@ -89,5 +94,83 @@ describe('storage', () => {
     await store.deleteSession(session.id);
     expect(await store.getFrames(session.id)).toEqual([]);
     expect(await store.getOutput(session.id, 'preview')).toBeUndefined();
+  });
+
+  it('keeps name and place across frame writes; tracks capturedAt and location', async () => {
+    const { store, session, p } = await setup();
+    const a = { ...frame(targets[0]!.id), capturedAt: 1000 };
+    session.add(a);
+    await p.addFrame(a);
+    expect((await store.getSession(session.id))!.location).toBeUndefined();
+
+    location = fix;
+    await store.updateSession(session.id, {
+      name: 'Rooftop',
+      place: { label: 'Mission, SF', lat: fix.lat, lon: fix.lon, fetchedAt: 1 },
+    });
+    const b = { ...frame(targets[1]!.id), capturedAt: 2000 };
+    session.add(b);
+    await p.addFrame(b);
+    let rec = (await store.getSession(session.id))!;
+    expect(rec.name).toBe('Rooftop');
+    expect(rec.place?.label).toBe('Mission, SF');
+    expect(rec.location).toEqual(fix);
+    expect(rec.capturedAt).toBe(2000);
+
+    // Retaking the latest frame moves capturedAt back; moving far drops the stale place.
+    location = { ...fix, lat: fix.lat + 0.1 };
+    session.remove(b.targetId);
+    await p.removeFrame(b.targetId);
+    rec = (await store.getSession(session.id))!;
+    expect(rec.capturedAt).toBe(1000);
+    expect(rec.place).toBeUndefined();
+    expect(rec.name).toBe('Rooftop');
+  });
+
+  it('updateSession with undefined clears a field (rename back to default)', async () => {
+    const { store, session, p } = await setup();
+    const f = frame(targets[0]!.id);
+    session.add(f);
+    await p.addFrame(f);
+    await store.updateSession(session.id, { name: 'X' });
+    await store.updateSession(session.id, { name: undefined });
+    expect('name' in (await store.getSession(session.id))!).toBe(false);
+  });
+
+  it('migrates v1 records: backfills capturedAt, drops sessions with no frames', async () => {
+    const { store, session, p } = await setup();
+    const f = { ...frame(targets[0]!.id), capturedAt: 4242 };
+    session.add(f);
+    await p.addFrame(f);
+    const db = open!;
+    const rec = (await db.get('sessions', session.id))!;
+    const { capturedAt: _c, ...v1 } = rec;
+    await db.put('sessions', { ...v1, schemaVersion: 1 } as typeof rec);
+    await db.put('sessions', { ...v1, id: 'empty', schemaVersion: 1 } as typeof rec);
+
+    await store.migrate();
+    const list = await store.listSessions();
+    expect(list.map((r) => r.id)).toEqual([session.id]);
+    expect(list[0]!.capturedAt).toBe(4242);
+    expect(list[0]!.schemaVersion).toBe(SCHEMA_VERSION);
+  });
+
+  it('lists most recently captured first', async () => {
+    const { store } = await setup();
+    const make = async (capturedAt: number) => {
+      const s = new CaptureSession(targets);
+      const pp = new SessionPersistence(store, s, {
+        grid: DEFAULT_GRID,
+        device: () => ({ trackSettings: {}, userAgent: 't', screen: { width: 1, height: 1, devicePixelRatio: 1 } }),
+        yawZeroing: () => [0, 0, 0, 1],
+      });
+      const fr = { ...frame(targets[0]!.id), capturedAt };
+      s.add(fr);
+      await pp.addFrame(fr);
+      return s.id;
+    };
+    const older = await make(100);
+    const newer = await make(200);
+    expect((await store.listSessions()).map((r) => r.id)).toEqual([newer, older]);
   });
 });

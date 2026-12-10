@@ -26,16 +26,46 @@ async function holdPose(page: Page, yaw: number, pitch: number, ms: number) {
   );
 }
 
+test.beforeEach(async ({ context }) => {
+  // Never hit the real reverse-geocoder from tests.
+  await context.route('https://api.bigdatacloud.net/**', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      body: JSON.stringify({ locality: 'Mission District', city: 'San Francisco', principalSubdivision: 'California' }),
+    }),
+  );
+});
+
+/** From the list: Capture → Start, then establish yaw zero. */
+async function startCapture(page: Page) {
+  await page.goto('/');
+  await page.click('#capture-fab');
+  await expect(page).toHaveURL(/#\/capture$/);
+  await page.click('#start-btn');
+  await expect(page.locator('#capture-intro')).toBeHidden();
+  // First event establishes yaw zero.
+  await holdPose(page, 0, 0, 100);
+}
+
+async function captureYaws(page: Page, yaws: number[]) {
+  for (const [i, yaw] of yaws.entries()) {
+    await holdPose(page, yaw, 0, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+  // Let the async IndexedDB writes land.
+  await page.waitForTimeout(500);
+}
+
+async function rowMenu(page: Page, act: string) {
+  await page.locator('#session-list li .row-more').first().click();
+  await page.locator(`#menu-items button[data-act=${act}]`).click();
+}
+
 test('captures all 30 targets from simulated orientation and exports a fixture', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await page.goto('/');
-  await page.click('#start-btn');
-  await expect(page.locator('#start')).toBeHidden();
-
-  // First event establishes yaw zero.
-  await holdPose(page, 0, 0, 100);
+  await startCapture(page);
 
   const targets = buildTargets(DEFAULT_GRID);
   let n = 0;
@@ -46,7 +76,21 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
   }
 
   await expect(page.locator('#done-banner')).toBeVisible();
-  await page.click('#done-export-btn');
+  // Done → View sphere replaces the capture route, so Back lands on the list.
+  await page.click('#done-view-btn');
+  await expect(page).toHaveURL(/#\/s\/[^/]+$/);
+  await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('#viewer-title')).toHaveText('Mission District, San Francisco', { timeout: 10_000 });
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'preview');
+  await expect(page.locator('#refine-progress')).toBeVisible();
+  await page.click('#viewer-close');
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.locator('#session-list li')).toHaveCount(1);
+  await expect(page.locator('#session-list li .state .chip')).toHaveText('Preview');
+  // Full quality starts by itself after a capture.
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
+
+  await rowMenu(page, 'export-raw-photos');
   await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
 
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
@@ -55,8 +99,11 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
 
   const meta = JSON.parse(strFromU8(zip['meta.json']!));
   const poses = JSON.parse(strFromU8(zip['poses.json']!));
-  expect(meta.schemaVersion).toBe(1);
+  expect(meta.schemaVersion).toBe(2);
   expect(meta.frameCount).toBe(30);
+  expect(meta.location).toMatchObject({ lat: 37.7599, lon: -122.4148 });
+  expect(meta.place.label).toBe('Mission District, San Francisco');
+  expect(Date.parse(meta.capturedAt)).toBe(Math.max(...poses.frames.map((f: { capturedAt: string }) => Date.parse(f.capturedAt))));
   expect(poses.frames).toHaveLength(30);
   for (const f of poses.frames) {
     expect(zip[f.file]!.length).toBeGreaterThan(1000);
@@ -68,9 +115,7 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
 });
 
 test('roll gate blocks capture until level', async ({ page }) => {
-  await page.goto('/');
-  await page.click('#start-btn');
-  await holdPose(page, 0, 0, 100);
+  await startCapture(page);
 
   // Aim at the yaw-0 equator target but rolled 20° about the view axis.
   const rolled = qmul(qfromDeviceOrientation(0, 90, 0), qfromAxisAngle([0, 0, 1], 20 * DEG));
@@ -82,7 +127,7 @@ test('roll gate blocks capture until level', async ({ page }) => {
       await new Promise((r) => setTimeout(r, 16));
     }
   }, e);
-  await expect(page.locator('#status-line')).toHaveText(/Level the phone/);
+  await expect(page.locator('#status-line')).toHaveText(/Straighten your phone/);
   await expect(page.locator('#count-chip')).toHaveText('0 / 30');
 
   // Level it: captures.
@@ -93,9 +138,7 @@ test('roll gate blocks capture until level', async ({ page }) => {
 test('preview stitch opens in the viewer with gap markers for missing frames', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
-  await page.click('#start-btn');
-  await holdPose(page, 0, 0, 100);
+  await startCapture(page);
 
   // Capture only the horizon ring.
   const equator = buildTargets(DEFAULT_GRID).filter((t) => t.pitch === 0);
@@ -115,30 +158,54 @@ test('preview stitch opens in the viewer with gap markers for missing frames', a
   expect(errors).toEqual([]);
 });
 
-test('sessions persist across reloads and can be viewed, exported and deleted', async ({ page }) => {
+test('captures list on the home screen: view, rename, export, delete', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
-  await expect(page.locator('#sessions')).toBeHidden();
-  await page.click('#start-btn');
-  await holdPose(page, 0, 0, 100);
-  for (const [i, yaw] of [0, 30].entries()) {
-    await holdPose(page, yaw, 0, 700);
-    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
-  }
-  // Let the async IndexedDB writes land.
-  await page.waitForTimeout(500);
+  await expect(page.locator('#list-empty')).toBeVisible();
+  await startCapture(page);
+  await captureYaws(page, [0, 30]);
 
+  // A reload on #/capture lands on the list (no resume).
   await page.reload();
+  await expect(page).toHaveURL(/#\/$/);
   const row = page.locator('#session-list li');
   await expect(row).toHaveCount(1);
-  await expect(row).toContainText('2/30 frames');
+  await expect(row.locator('.state .chip')).toHaveText('Preview');
+  await expect(row.locator('.detail')).toHaveText('2 of 30 photos');
+  // Not refined (reload skipped the automatic start): offer it on the row.
+  await expect(row.locator('[data-act=make-full]')).toBeVisible();
+  // Default name is the reverse-geocoded place.
+  await expect(row.locator('.name')).toHaveText('Mission District, San Francisco');
+  await expect(row.locator('.thumb img')).toBeVisible({ timeout: 10_000 });
 
-  await row.locator('[data-act=view]').click();
+  // View via row tap; Back returns to the list.
+  await row.locator('.row-main').click();
+  await expect(page).toHaveURL(/#\/s\/[^/]+$/);
   await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
-  await page.click('#viewer-close');
+  await page.goBack();
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.locator('#viewer-sheet')).toBeHidden();
 
-  await row.locator('[data-act=export]').click();
+  // Rename persists across reloads; clearing reverts to the default.
+  await rowMenu(page, 'rename');
+  await page.fill('#rename-input', 'Rooftop test');
+  await page.press('#rename-input', 'Enter');
+  await expect(row.locator('.name')).toHaveText('Rooftop test');
+  await page.reload();
+  await expect(row.locator('.name')).toHaveText('Rooftop test');
+  await expect(row.locator('.sub')).toContainText('Mission District, San Francisco');
+
+  // Rename from the viewer title.
+  await row.locator('.row-main').click();
+  await page.click('#viewer-title');
+  await page.fill('#rename-input', '');
+  await page.click('#rename-form button[type=submit]');
+  await expect(page.locator('#viewer-title')).toHaveText('Mission District, San Francisco');
+  await page.click('#viewer-close');
+  await expect(row.locator('.name')).toHaveText('Mission District, San Francisco');
+
+  await rowMenu(page, 'export-raw-photos');
   await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
   const zip = unzipSync(new Uint8Array(readFileSync(await download.path())));
@@ -146,42 +213,61 @@ test('sessions persist across reloads and can be viewed, exported and deleted', 
   await page.click('#export-close-btn');
 
   page.once('dialog', (d) => void d.accept());
-  await row.locator('[data-act=delete]').click();
-  await expect(page.locator('#sessions')).toBeHidden();
+  await rowMenu(page, 'delete');
+  await expect(row).toHaveCount(0);
+  await expect(page.locator('#list-empty')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('capture exit asks before leaving a partial capture; deep link to a missing capture goes home', async ({ page }) => {
+  await startCapture(page);
+  await captureYaws(page, [0]);
+  page.once('dialog', (d) => void d.dismiss());
+  await page.click('#capture-exit');
+  await expect(page).toHaveURL(/#\/capture$/);
+  page.once('dialog', (d) => void d.accept());
+  await page.click('#capture-exit');
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.locator('#session-list li')).toHaveCount(1);
+
+  await page.goto('/#/s/does-not-exist');
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.locator('#notice')).toHaveText('Capture not found');
 });
 
 test('refine renders a full-resolution sphere with GPano metadata', async ({ page }) => {
   test.setTimeout(300_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
-  await page.click('#start-btn');
-  await holdPose(page, 0, 0, 100);
-  for (const [i, yaw] of [0, 30, 60].entries()) {
-    await holdPose(page, yaw, 0, 700);
-    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
-  }
-  await page.waitForTimeout(500);
+  await startCapture(page);
+  await captureYaws(page, [0, 30, 60]);
 
   await page.click('#view-btn');
   await expect(page.locator('#viewer-badge')).toHaveText('Preview', { timeout: 30_000 });
+  await expect(page.locator('#viewer-quality')).toBeVisible();
   await page.click('#refine-btn');
-  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 240_000 });
+  await expect(page.locator('#refine-progress')).toBeVisible();
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'full', { timeout: 240_000 });
+  await expect(page.locator('#viewer-quality')).toBeHidden();
   await expect(page.locator('#share-pano-btn')).toBeVisible();
 
-  // Desktop Chromium can't share files → falls back to a download.
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-pano-btn')]);
+  // Desktop Chromium can't share files → download from the share sheet.
+  await page.click('#share-pano-btn');
+  await expect(page.locator('#share-download-btn')).toBeVisible({ timeout: 20_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-download-btn')]);
+  expect(download.suggestedFilename()).toMatch(/^spherinator-\d{8}-\d{4}\.jpg$/);
   const bytes = readFileSync(await download.path());
   expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
   const text = bytes.subarray(0, 4096).toString('latin1');
+  expect(text).toContain('Exif\0\0II');
   expect(text).toContain('GPano:ProjectionType="equirectangular"');
   expect(text).toContain('GPano:FullPanoWidthPixels="8192"');
+  await page.click('#share-close-btn');
 
   // Reopening uses the stored refined render.
   await page.click('#viewer-close');
   await page.click('#view-btn');
-  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 30_000 });
+  await expect(page.locator('#viewer-sheet')).toHaveAttribute('data-quality', 'full', { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 
@@ -197,7 +283,51 @@ test('app shell works offline after first load (service worker)', async ({ page,
 
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator('#start-btn')).toBeVisible();
-  await expect(page.locator('h1')).toHaveText('Spherinator');
+  await expect(page.locator('#capture-fab')).toBeVisible();
+  await expect(page.locator('.list-header h1')).toHaveText('Your spheres');
   await context.setOffline(false);
+});
+
+test('share from the list refines first, then offers the file', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await startCapture(page);
+  await captureYaws(page, [0, 30]);
+  page.once('dialog', (d) => void d.accept());
+  await page.click('#capture-exit');
+  await expect(page.locator('#session-list li')).toHaveCount(1);
+
+  await rowMenu(page, 'rename');
+  await page.fill('#rename-input', 'Two frames');
+  await page.press('#rename-input', 'Enter');
+  // Leaving the camera already started full quality; Share waits for it.
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
+  await rowMenu(page, 'share-sphere');
+  await expect(page.locator('#share-status')).toContainText('full-quality sphere first', { timeout: 10_000 });
+  await expect(page.locator('#share-download-btn')).toBeVisible({ timeout: 240_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-download-btn')]);
+  expect(download.suggestedFilename()).toMatch(/^two-frames-\d{8}-\d{4}\.jpg$/);
+  await page.click('#share-close-btn');
+  await expect(page.locator('#session-list li .state .chip')).toHaveText('Full quality');
+  await expect(page.locator('#session-list li[data-quality=full]')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
+test('deleting a capture stops its full-quality job', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await startCapture(page);
+  await captureYaws(page, [0, 30]);
+  page.once('dialog', (d) => void d.accept());
+  await page.click('#capture-exit');
+  await expect(page.locator('#session-list li .progress')).toBeVisible();
+  page.once('dialog', (d) => {
+    expect(d.message()).toContain('will stop');
+    void d.accept();
+  });
+  await rowMenu(page, 'delete');
+  await expect(page.locator('#session-list li')).toHaveCount(0);
+  await expect(page.locator('#list-empty')).toBeVisible();
+  expect(errors).toEqual([]);
 });

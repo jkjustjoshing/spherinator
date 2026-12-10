@@ -1,5 +1,7 @@
 /** Bump on any breaking change to stored/exported data shapes. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+/** Oldest fixture schema the harness still reads (v2 only added optional fields). */
+export const MIN_FIXTURE_SCHEMA_VERSION = 1;
 
 export const APP_VERSION: string = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : 'dev';
 

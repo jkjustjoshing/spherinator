@@ -7,20 +7,31 @@ import { type CameraInfo, displayedCamera, grabFrame, startCamera } from './capt
 import { FrameEncoder } from './capture/encoder';
 import { CaptureSession } from './capture/session';
 import { Feedback } from './capture/feedback';
-import { buildFixtureZip, fixtureName } from './fixture/export';
+import type { ExportContext } from './fixture/export';
 import { DEG, angleBetween3 } from './math/quat';
 import { forwardOf, projectPinhole, rollOf, worldToCamera } from './math/orientation';
 import { setupPwa } from './pwa';
-import { type SphereViewer, openSphereViewer } from './viewer/viewer';
-import { renderRefinedInWorker, stitchPreviewInWorker } from './stitch/client';
 import { type SessionRecord, Store, openDb, requestPersistence } from './storage/db';
 import { SessionPersistence, loadSession } from './storage/persistence';
-import type { ExportContext } from './fixture/export';
+import type { App } from './app/context';
+import { GeoWatcher } from './app/geo';
+import { Outputs } from './app/outputs';
+import { ensurePlace } from './app/places';
+import { RefineJobs, isAbort } from './app/refine-jobs';
+import { type Route, Router } from './app/router';
+import { closeExport, initExportSheet, openExport } from './screens/export-sheet';
+import { ListScreen } from './screens/list';
+import { closeShare, initShareSheet } from './screens/share-sheet';
+import { closeMenu, notify } from './screens/sheets';
+import { ViewerScreen } from './screens/viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 const els = {
-  start: $('start'),
+  intro: $('capture-intro'),
+  tips: $<HTMLDetailsElement>('tips'),
+  introBack: $<HTMLButtonElement>('capture-back'),
+  exit: $<HTMLButtonElement>('capture-exit'),
   startBtn: $<HTMLButtonElement>('start-btn'),
   startErr: $('start-err'),
   version: $('version'),
@@ -40,26 +51,11 @@ const els = {
   exportBtn: $<HTMLButtonElement>('export-btn'),
   viewBtn: $<HTMLButtonElement>('view-btn'),
   doneView: $<HTMLButtonElement>('done-view-btn'),
-  viewerSheet: $('viewer-sheet'),
-  viewer: $('viewer'),
-  viewerStatus: $('viewer-status'),
-  viewerClose: $<HTMLButtonElement>('viewer-close'),
-  viewerBadge: $('viewer-badge'),
-  refineBtn: $<HTMLButtonElement>('refine-btn'),
-  sharePanoBtn: $<HTMLButtonElement>('share-pano-btn'),
-  refineStatus: $('refine-status'),
-  sessions: $('sessions'),
-  sessionList: $('session-list'),
-  storageInfo: $('storage-info'),
   done: $('done-banner'),
   doneExport: $<HTMLButtonElement>('done-export-btn'),
+  doneList: $<HTMLButtonElement>('done-list-btn'),
   doneClose: $<HTMLButtonElement>('done-close-btn'),
   restart: $<HTMLButtonElement>('restart-btn'),
-  exportSheet: $('export-sheet'),
-  exportStatus: $('export-status'),
-  shareBtn: $<HTMLButtonElement>('share-btn'),
-  downloadBtn: $<HTMLButtonElement>('download-btn'),
-  exportClose: $<HTMLButtonElement>('export-close-btn'),
 };
 
 els.version.textContent = `v${APP_VERSION}`;
@@ -68,10 +64,22 @@ const targets = buildTargets(DEFAULT_GRID);
 const tracker = new PoseTracker();
 const encoder = new FrameEncoder();
 const feedback = new Feedback();
+const geo = new GeoWatcher();
 let camera: CameraInfo | null = null;
 let store: Store | null = null;
 let session = new CaptureSession(targets);
 let persistence: SessionPersistence | null = null;
+/** In-flight IndexedDB writes for the live session. */
+const pendingWrites = new Set<Promise<void>>();
+
+const outputs = new Outputs(() => store);
+const jobs = new RefineJobs(outputs, () => store);
+const router = new Router(onRoute);
+const app: App = { store: () => store, outputs, jobs, router };
+const list = new ListScreen(app);
+const viewer = new ViewerScreen(app, () => undefined);
+initExportSheet();
+initShareSheet();
 
 function deviceInfo(): SessionRecord['device'] {
   return {
@@ -92,15 +100,23 @@ function attachPersistence() {
         grid: DEFAULT_GRID,
         device: deviceInfo,
         yawZeroing: () => tracker.zeroing,
+        location: () => geo.latest,
       })
     : null;
 }
 
 function persist(op: Promise<void> | undefined) {
-  op?.catch((err: unknown) => {
+  if (!op) return;
+  const p = op.catch((err: unknown) => {
     console.error(err);
     showNotice(`Not saved to storage: ${String(err)}`, 4000);
   });
+  pendingWrites.add(p);
+  void p.finally(() => pendingWrites.delete(p));
+}
+
+async function flushWrites(): Promise<void> {
+  while (pendingWrites.size) await Promise.allSettled([...pendingWrites]);
 }
 let armed = false;
 let busy = false;
@@ -128,7 +144,7 @@ function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
   if (confirm('Retake this frame?')) {
     session.remove(t.id);
-    invalidateOutputs(session);
+    outputs.invalidate(session.id);
     persist(persistence?.removeFrame(t.id));
     doneDismissed = false;
     updateCounts();
@@ -153,7 +169,7 @@ async function requestMotionPermission(): Promise<void> {
 function frame() {
   requestAnimationFrame(frame);
   const pose = tracker.latest;
-  if (!armed || !pose || viewing) return;
+  if (!armed || !pose || viewer.isOpen) return;
   const now = performance.now();
   const portrait = window.innerHeight >= window.innerWidth;
   const a = assess(pose, targets, session.capturedIds, now);
@@ -224,21 +240,21 @@ function render(pose: PoseSample, a: Assessment) {
 function statusText(a: Assessment, pose: PoseSample): string {
   if (notice && performance.now() < notice.until) return notice.text;
   if (busy) return 'Saving…';
-  if (window.innerHeight < window.innerWidth) return 'Hold the phone in portrait';
+  if (window.innerHeight < window.innerWidth) return 'Hold your phone upright';
   switch (a.status) {
     case 'complete':
-      return 'All targets captured';
+      return 'All photos taken!';
     case 'level':
-      return 'Level the phone (see the horizon line)';
+      return 'Straighten your phone to match the line';
     case 'steady':
       return 'Hold still…';
     case 'fire':
-      return 'Capturing…';
+      return 'Taking photo…';
     case 'search':
-      if (pose.speedDegPerSec > 60) return 'Slow down a little';
+      if (pose.speedDegPerSec > 60) return 'A little slower';
       if (a.guided?.pitch === 90) return 'Point the camera straight up';
       if (a.guided?.pitch === -90) return 'Point the camera straight down';
-      return 'Turn to the highlighted marker';
+      return 'Turn to the highlighted circle';
   }
 }
 
@@ -265,7 +281,7 @@ async function capture(target: Target, pose: PoseSample) {
       preview: enc.preview,
     };
     session.add(captured);
-    invalidateOutputs(session);
+    outputs.invalidate(session.id);
     persist(persistence?.addFrame(captured));
     const el = markerEls.get(target.id)!;
     el.classList.remove('just-captured');
@@ -302,341 +318,134 @@ function updateCounts() {
   if (session.complete && !doneDismissed) setTimeout(() => els.done.classList.add('show'), 400);
 }
 
-// ---------- Export ----------
-let exportFile: File | null = null;
-
+// ---------- Export / viewer (live session) ----------
 function liveExportContext(): ExportContext {
   const d = deviceInfo();
-  return { grid: DEFAULT_GRID, trackSettings: d.trackSettings, yawZeroing: tracker.zeroing, userAgent: d.userAgent, screen: d.screen };
+  return {
+    grid: DEFAULT_GRID,
+    trackSettings: d.trackSettings,
+    yawZeroing: tracker.zeroing,
+    userAgent: d.userAgent,
+    screen: d.screen,
+    location: geo.latest,
+  };
 }
 
-async function openExport(sess: CaptureSession = session, ctx: ExportContext = liveExportContext()) {
+function retake(targetId: string) {
+  session.remove(targetId);
+  persist(persistence?.removeFrame(targetId));
+  outputs.invalidate(session.id);
+  doneDismissed = false;
+  updateCounts();
+}
+
+function openLiveViewer() {
   els.done.classList.remove('show');
-  els.exportSheet.classList.add('show');
-  els.shareBtn.hidden = true;
-  els.downloadBtn.hidden = true;
-  els.exportStatus.textContent = `Packaging ${sess.frames.size} frames…`;
-  try {
-    const zip = await buildFixtureZip(sess, ctx);
-    exportFile = new File([zip as Uint8Array<ArrayBuffer>], `${fixtureName(sess.createdAt)}.zip`, {
-      type: 'application/zip',
-    });
-    const mb = (exportFile.size / 1e6).toFixed(1);
-    els.exportStatus.textContent = `${exportFile.name} (${mb} MB)`;
-    // navigator.share needs a fresh user gesture, so it gets its own button.
-    els.shareBtn.hidden = !(navigator.canShare?.({ files: [exportFile] }) ?? false);
-    els.downloadBtn.hidden = false;
-  } catch (err) {
-    els.exportStatus.textContent = `Export failed: ${String(err)}`;
-  }
+  void viewer.open(session, { kind: 'live', onRetake: retake, location: () => geo.latest });
 }
 
-els.exportBtn.addEventListener('click', () => void openExport());
-els.doneExport.addEventListener('click', () => void openExport());
-els.shareBtn.addEventListener('click', () => {
-  if (!exportFile) return;
-  navigator.share({ files: [exportFile], title: exportFile.name }).catch((err: unknown) => {
-    if ((err as Error).name !== 'AbortError') els.exportStatus.textContent = `Share failed: ${String(err)}`;
-  });
+els.exportBtn.addEventListener('click', () => void openExport(session, liveExportContext()));
+els.doneExport.addEventListener('click', () => void openExport(session, liveExportContext()));
+els.viewBtn.addEventListener('click', openLiveViewer);
+els.doneView.addEventListener('click', () => {
+  if (!store) return openLiveViewer();
+  // Finished: hand off to the stored viewer. Replace so Back goes to the list.
+  els.done.classList.remove('show');
+  const id = session.id;
+  void flushWrites().then(() => router.replace({ name: 'viewer', id }));
 });
-els.downloadBtn.addEventListener('click', () => {
-  if (!exportFile) return;
-  const url = URL.createObjectURL(exportFile);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = exportFile.name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
-});
-els.exportClose.addEventListener('click', () => els.exportSheet.classList.remove('show'));
+els.doneList.addEventListener('click', () => router.back());
 els.doneClose.addEventListener('click', () => {
   doneDismissed = true;
   els.done.classList.remove('show');
 });
 els.restart.addEventListener('click', () => {
-  if (session.frames.size && !confirm('Discard this capture and start over?')) return;
+  if (session.frames.size && !session.complete && !confirm('Start a new sphere? This one stays saved in your spheres.')) return;
+  finishSession(session);
   newSession();
   tracker.reset();
   doneDismissed = false;
-  exportFile = null;
   els.done.classList.remove('show');
   updateCounts();
 });
 
-// ---------- Preview stitch + viewer ----------
-let sphereViewer: SphereViewer | null = null;
-let panoUrl: string | null = null;
-let viewing = false;
-let refining = false;
-/** What the viewer currently shows. */
-let shown: { sess: CaptureSession; live: boolean; blob: Blob; kind: 'preview' | 'refined' } | null = null;
-/** In-memory fallback when IndexedDB is unavailable. */
-const memoryOutputs = new Map<string, { kind: 'preview' | 'refined'; blob: Blob; gaps: StoredGap[] }>();
-
-function invalidateOutputs(sess: CaptureSession) {
-  memoryOutputs.delete(`${sess.id}:preview`);
-  memoryOutputs.delete(`${sess.id}:refined`);
-}
-
-interface StoredGap {
-  id: string;
-  yaw: number;
-  pitch: number;
-}
-
-async function cachedOutput(sess: CaptureSession, kind: 'preview' | 'refined') {
-  const o = await store?.getOutput(sess.id, kind);
-  if (o) return { blob: o.blob, gaps: (o.metrics.gaps as StoredGap[] | undefined) ?? [] };
-  const m = memoryOutputs.get(`${sess.id}:${kind}`);
-  return m && m.kind === kind ? m : null;
-}
-
-async function saveOutput(
-  sess: CaptureSession,
-  kind: 'preview' | 'refined',
-  blob: Blob,
-  width: number,
-  height: number,
-  metrics: Record<string, unknown>,
-) {
-  memoryOutputs.set(`${sess.id}:${kind}`, { kind, blob, gaps: (metrics.gaps as StoredGap[]) ?? [] });
-  if (store && (await store.getSession(sess.id))) {
-    await store.putOutput({ sessionId: sess.id, kind, blob, width, height, createdAt: Date.now(), metrics });
-  }
-}
-
-/** Show a session in the viewer: refined render if available, else the (cached) preview stitch. */
-async function openViewer(sess: CaptureSession = session, live = true) {
-  if (viewing || sess.frames.size === 0) return;
-  viewing = true;
-  els.done.classList.remove('show');
-  els.viewerSheet.classList.add('show');
-  els.viewerStatus.textContent = 'Stitching preview…';
-  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-  try {
-    const refined = await cachedOutput(sess, 'refined');
-    let preview = refined ? null : await cachedOutput(sess, 'preview');
-    if (!refined && !preview) {
-      const out = await stitchPreviewInWorker(sess);
-      preview = { blob: out.blob, gaps: out.gaps };
-      persist(saveOutput(sess, 'preview', out.blob, out.width, out.height, { gaps: out.gaps, stitchMs: out.ms }));
-    }
-    const use = (refined ?? preview)!;
-    if (!viewing) return;
-    await showPano(sess, live, use.blob, use.gaps, refined ? 'refined' : 'preview');
-  } catch (err) {
-    els.viewerStatus.textContent = `Preview failed: ${String(err)}`;
-    console.error(err);
-  }
-}
-
-async function showPano(sess: CaptureSession, live: boolean, blob: Blob, gaps: StoredGap[], kind: 'preview' | 'refined') {
-  sphereViewer?.destroy();
-  if (panoUrl) URL.revokeObjectURL(panoUrl);
-  shown = { sess, live, blob, kind };
-  panoUrl = URL.createObjectURL(blob);
-  els.viewerStatus.textContent = '';
-  els.viewerBadge.textContent = kind === 'refined' ? 'Refined' : 'Preview';
-  els.refineBtn.hidden = kind === 'refined' || sess.frames.size < 2;
-  els.refineBtn.disabled = false;
-  els.sharePanoBtn.hidden = kind !== 'refined';
-  const name = (id: string) => {
-    const t = sess.targets.find((x) => x.id === id);
-    return t ? describeTarget(t) : id;
-  };
-  sphereViewer = await openSphereViewer(
-    els.viewer,
-    panoUrl,
-    gaps.map((g) => ({
-      id: g.id,
-      yaw: g.yaw,
-      pitch: g.pitch,
-      tooltip: live ? `Gap: tap to retake the ${name(g.id)} frame` : `Gap near the ${name(g.id)} frame`,
-    })),
-    (id) => {
-      if (!live || refining) return;
-      if (session.frames.has(id) && !confirm(`Retake the ${name(id)} frame?`)) return;
-      session.remove(id);
-      persist(persistence?.removeFrame(id));
-      invalidateOutputs(session);
-      doneDismissed = false;
-      updateCounts();
-      closeViewer();
-    },
-  );
-}
-
-const PHASE_LABEL = { matching: 'Matching features', stitching: 'Stitching full resolution', encoding: 'Encoding' };
-
-async function refineShown() {
-  if (!shown || refining) return;
-  const { sess, live } = shown;
-  refining = true;
-  els.refineBtn.disabled = true;
-  let lock: WakeLockSentinel | null = null;
-  try {
-    lock = await navigator.wakeLock?.request('screen').catch(() => null);
-  } catch {
-    lock = null;
-  }
-  const setStatus = (t: string) => (els.refineStatus.textContent = t);
-  let failed: string | null = null;
-  els.refineStatus.hidden = false;
-  try {
-    const r = await renderRefinedInWorker(sess, (phase, x) =>
-      setStatus(`${PHASE_LABEL[phase]}… ${Math.round(x * 100)}% · keep the app open`),
-    );
-    const gaps = (await cachedOutput(sess, 'preview'))?.gaps ?? [];
-    await saveOutput(sess, 'refined', r.blob, r.width, r.height, {
-      ...r.metrics,
-      gaps,
-      quats: r.quats,
-      focalScale: r.focalScale,
-    }).catch((err: unknown) => showNotice(`Refined image not saved: ${String(err)}`, 4000));
-    if (store) {
-      const rec = await store.getSession(sess.id);
-      if (rec) await store.putSession({ ...rec, status: 'stitched', updatedAt: Date.now() });
-    }
-    console.info('refined', r.metrics);
-    if (viewing) await showPano(sess, live, r.blob, gaps, 'refined');
-  } catch (err) {
-    console.error(err);
-    failed = `Refinement failed: ${String(err)}`;
-    els.refineBtn.disabled = false;
-  } finally {
-    refining = false;
-    if (failed) {
-      els.refineStatus.textContent = failed;
-      setTimeout(() => (els.refineStatus.hidden = true), 8000);
-    } else els.refineStatus.hidden = true;
-    void lock?.release().catch(() => undefined);
-  }
-}
-
-async function sharePano() {
-  if (!shown) return;
-  const file = new File([shown.blob], `${fixtureName(shown.sess.createdAt)}-sphere.jpg`, { type: 'image/jpeg' });
-  if (navigator.canShare?.({ files: [file] })) {
-    await navigator.share({ files: [file], title: file.name }).catch((err: unknown) => {
-      if ((err as Error).name !== 'AbortError') showNotice(`Share failed: ${String(err)}`);
+/**
+ * After a capture: look up its place name, then start creating the
+ * full-quality sphere. That's the default next step for every capture.
+ */
+function finishSession(sess: CaptureSession) {
+  if (!sess.frames.size) return;
+  void flushWrites().then(() => {
+    lookUpPlace(sess.id);
+    if (sess.frames.size < 2 || !store) return;
+    jobs.run(sess).catch((err: unknown) => {
+      if (isAbort(err)) return;
+      console.error(err);
+      notify(`Couldn't create the full-quality sphere: ${String(err)}`, 6000);
     });
-    return;
-  }
-  const url = URL.createObjectURL(file);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = file.name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  });
 }
 
-function describeTarget(t: Target): string {
-  if (t.pitch === 90) return 'straight-up';
-  if (t.pitch === -90) return 'straight-down';
-  const ring = t.pitch === 0 ? 'horizon' : t.pitch > 0 ? 'upper' : 'lower';
-  return `${ring} ${Math.round(t.yaw)}°`;
-}
-
-function closeViewer() {
-  if (refining && !confirm('Refinement is running. Close anyway? (It will finish in the background while the app is open.)')) return;
-  viewing = false;
-  shown = null;
-  sphereViewer?.destroy();
-  sphereViewer = null;
-  if (panoUrl) URL.revokeObjectURL(panoUrl);
-  panoUrl = null;
-  els.viewerSheet.classList.remove('show');
-}
-
-els.viewBtn.addEventListener('click', () => void openViewer());
-els.doneView.addEventListener('click', () => void openViewer());
-els.viewerClose.addEventListener('click', closeViewer);
-els.refineBtn.addEventListener('click', () => void refineShown());
-els.sharePanoBtn.addEventListener('click', () => void sharePano());
-
-// ---------- Saved sessions ----------
-function formatBytes(n: number): string {
-  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
-  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
-}
-
-function formatDate(t: number): string {
-  return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
-async function refreshSessions() {
-  if (!store) return;
-  const list = await store.listSessions();
-  els.sessions.hidden = list.length === 0;
-  els.sessionList.replaceChildren(
-    ...list.map((r) => {
-      const li = document.createElement('li');
-      li.dataset.id = r.id;
-      const total = r.grid.rings.reduce((n, x) => n + x.count, 0);
-      li.innerHTML = `<div class="meta"><b></b><span></span></div>
-        <div class="actions">
-          <button type="button" data-act="view">View</button>
-          <button type="button" data-act="export">Export</button>
-          <button type="button" data-act="delete" aria-label="Delete">✕</button>
-        </div>`;
-      li.querySelector('b')!.textContent = formatDate(r.createdAt);
-      li.querySelector('span')!.textContent = `${r.frameCount}/${total} frames · ${formatBytes(r.bytes)}`;
-      return li;
-    }),
-  );
-  const est = await navigator.storage?.estimate?.().catch(() => undefined);
-  const persisted = await navigator.storage?.persisted?.().catch(() => false);
-  els.storageInfo.textContent = est
-    ? `${formatBytes(est.usage ?? 0)} used${persisted ? ' · persistent' : ' · may be evicted (install to Home Screen)'}`
-    : '';
-}
-
-els.sessionList.addEventListener('click', (e) => {
-  const btn = (e.target as HTMLElement).closest('button');
-  const id = btn?.closest('li')?.dataset.id;
-  if (!btn || !id || !store) return;
+/** Reverse-geocode a just-finished capture while we're likely still online. */
+function lookUpPlace(id: string) {
   const s = store;
-  void (async () => {
-    const act = btn.dataset.act;
-    if (act === 'delete') {
-      if (!confirm('Delete this session? This cannot be undone.')) return;
-      await s.deleteSession(id);
-      await refreshSessions();
-      return;
-    }
-    const loaded = await loadSession(s, id);
-    if (!loaded) return;
-    if (act === 'view') await openViewer(loaded.session, false);
-    if (act === 'export') {
-      const r = loaded.record;
-      await openExport(loaded.session, {
-        grid: r.grid,
-        trackSettings: r.device.trackSettings,
-        yawZeroing: r.yawZeroing,
-        userAgent: r.device.userAgent,
-        screen: r.device.screen,
-      });
-    }
-  })();
-});
+  if (!s) return;
+  void s.getSession(id).then((rec) => rec && ensurePlace(s, rec));
+}
 
 async function initStorage() {
   try {
     store = new Store(await openDb());
+    await store.migrate();
     attachPersistence();
-    // Frames captured before the DB opened.
-    for (const f of session.ordered()) persist(persistence?.addFrame(f));
-    await refreshSessions();
   } catch (err) {
     console.error('IndexedDB unavailable', err);
+    store = null;
   }
 }
 
-// ---------- Start ----------
+// ---------- Capture screen lifecycle ----------
+function stopCamera() {
+  const stream = els.video.srcObject as MediaStream | null;
+  stream?.getTracks().forEach((t) => t.stop());
+  els.video.srcObject = null;
+  camera = null;
+}
+
+async function enterCapture() {
+  newSession();
+  tracker.reset();
+  doneDismissed = false;
+  armed = false;
+  els.startErr.textContent = '';
+  document.body.classList.remove('capture-armed');
+  updateCounts();
+  // Tips start open; collapse once there's at least one capture.
+  els.tips.open = true;
+  if (store && (await store.listSessions()).length > 0) els.tips.open = false;
+}
+
+function leaveCapture() {
+  armed = false;
+  window.removeEventListener('deviceorientation', onOrientation, true);
+  stopCamera();
+  geo.stop();
+  if (viewer.isLive) viewer.close();
+  els.done.classList.remove('show');
+  closeExport();
+  document.body.classList.remove('capture-armed');
+  finishSession(session);
+}
+
+function exitCapture() {
+  const n = session.frames.size;
+  if (n > 0 && !session.complete) {
+    const msg = `Leave now? Your ${n} of ${targets.length} photos are saved and you can view them, but you can't add more later.`;
+    if (!confirm(msg)) return;
+  }
+  router.back();
+}
+
 async function begin() {
   els.startErr.textContent = '';
   feedback.unlock();
@@ -655,20 +464,68 @@ async function begin() {
     els.startErr.textContent = `Camera access failed: ${(err as Error).message}`;
     return;
   }
+  if (router.route?.name !== 'capture') return stopCamera();
+  // Location is optional: denial or no fix just means an untagged capture.
+  geo.start();
   tracker.reset();
   window.addEventListener('deviceorientation', onOrientation, true);
-  els.start.style.display = 'none';
+  document.body.classList.add('capture-armed');
   armed = true;
   updateCounts();
   setTimeout(() => {
-    if (!tracker.latest) {
+    if (armed && !tracker.latest) {
       els.status.textContent = 'No motion sensor data. This device may not support capture.';
     }
   }, 2000);
 }
 
 els.startBtn.addEventListener('click', () => void begin());
+els.introBack.addEventListener('click', () => router.back());
+els.exit.addEventListener('click', exitCapture);
+
+// ---------- Routing ----------
+function onRoute(route: Route, prev: Route | null) {
+  closeMenu();
+  closeShare();
+  document.body.dataset.route = route.name;
+  if (prev?.name === 'capture' && route.name !== 'capture') leaveCapture();
+  if (prev?.name === 'viewer' || (viewer.isOpen && !viewer.isLive)) viewer.close();
+  switch (route.name) {
+    case 'list':
+      void list.render();
+      break;
+    case 'capture':
+      void enterCapture();
+      break;
+    case 'viewer':
+      void openStored(route.id);
+      break;
+  }
+}
+
+async function openStored(id: string) {
+  const loaded = store && (await loadSession(store, id));
+  if (router.route?.name !== 'viewer' || router.route.id !== id) return;
+  if (!loaded || loaded.session.frames.size === 0) {
+    notify('Capture not found');
+    router.replace({ name: 'list' });
+    return;
+  }
+  await viewer.open(loaded.session, { kind: 'stored', record: loaded.record });
+}
+
+// ?debug shows raw pose readouts and the raw-photo export in the capture HUD.
+if (new URLSearchParams(location.search).has('debug')) {
+  document.body.classList.add('debug');
+  $('hud-debug').hidden = false;
+  els.exportBtn.hidden = false;
+  els.doneExport.hidden = false;
+}
+
 updateCounts();
-void initStorage();
 requestAnimationFrame(frame);
 setupPwa(() => !armed || session.frames.size === 0);
+void initStorage().then(() =>
+  // No cross-reload resume: a reload on #/capture lands on the list.
+  router.start((r) => (!r || r.name === 'capture' ? { name: 'list' } : r)),
+);
