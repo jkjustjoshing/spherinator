@@ -22,6 +22,8 @@ export interface StitchOptions {
   /** Equirect width; height = width / 2. */
   width: number;
   blender?: Blender;
+  /** Render in bands of this many rows (bounds GPU memory). Default: whole image up to 4096×2048, else 1024. */
+  bandHeight?: number;
 }
 
 export interface StitchOutput {

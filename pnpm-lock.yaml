@@ -194,6 +194,9 @@ importers:
       '@photo-sphere-viewer/markers-plugin':
         specifier: ^5.15.1
         version: 5.15.1(@photo-sphere-viewer/core@5.15.1)
+      '@techstark/opencv-js':
+        specifier: 4.12.0-release.1
+        version: 4.12.0-release.1
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
@@ -1239,6 +1242,9 @@ packages:
     resolution: {integrity: sha512-688O6YB+7erMty9izVvmcia1d4qxQ0y2C9a6QWR0RXg0RJyRH9Z6U4n9j/UgP1MGs8RNZk6x3KYko0l9NSuXyQ==}
     cpu: [x64]
     os: [win32]
+
+  '@techstark/opencv-js@4.12.0-release.1':
+    resolution: {integrity: sha512-LtTaph9v/HqLPXEg3m1xs2h7QJh10pUpuDT0nj8g77lelWnTwwQrehtd+fXElLOdrkqc4Fea6Z/sJBvEJLYPfw==}
 
   '@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1':
     resolution: {integrity: sha512-/67zpWDBLV+oYAEL682s1ktXL0HgqX76f6gaVGkGnVZlBbm1zd0v4Bz8MFF2GGhoX9rvfq3KSQHubFHwa6w6/Q==}
@@ -3499,6 +3505,8 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.70.1':
     optional: true
+
+  '@techstark/opencv-js@4.12.0-release.1': {}
 
   '@trickfilm400/rollup-plugin-off-main-thread@3.0.0-pre1':
     dependencies:

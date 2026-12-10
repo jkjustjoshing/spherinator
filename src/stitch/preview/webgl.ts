@@ -11,7 +11,7 @@
  * targets, so only one frame texture lives on the GPU at once (iOS memory).
  * A second target accumulates count / Σluma / Σluma² for seam statistics.
  */
-import { qconj, qtoMat3 } from '../../math/quat';
+import { DEG, qconj, qrotate, qtoMat3 } from '../../math/quat';
 import type { Blender, StitchFrame, StitchOptions, StitchOutput } from '../types';
 
 const VS = `#version 300 es
@@ -29,13 +29,14 @@ uniform mat3 worldToCam;
 uniform vec2 imgSize;
 uniform float focal;
 uniform vec2 outSize;
+uniform float rowOffset;
 uniform vec3 gain;
 uniform int blender;
 layout(location = 0) out vec4 accum;
 layout(location = 1) out vec4 moments;
 const float PI = 3.141592653589793;
 void main() {
-  vec2 uv = gl_FragCoord.xy / outSize;
+  vec2 uv = vec2(gl_FragCoord.x, gl_FragCoord.y + rowOffset) / outSize;
   float yaw = (uv.x - 0.5) * 2.0 * PI;
   float pitch = (0.5 - uv.y) * PI;
   vec3 d = vec3(sin(yaw) * cos(pitch), cos(yaw) * cos(pitch), sin(pitch));
@@ -125,27 +126,37 @@ export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOption
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
-  // ---- Accumulate ----
-  const accumTex = target(gl, W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
-  const momentTex = target(gl, W, H, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  // Render in horizontal bands so GPU memory stays bounded at large output
+  // sizes (8192×4096 in one pass would need ~0.5GB of float targets).
+  const bandH = Math.min(H, opts.bandHeight ?? (W * H <= 4096 * 2048 ? H : 1024));
+
+  const accumTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const momentTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
   const accumFb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, accumTex, 0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, momentTex, 0);
   gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('accum fbo');
-  gl.viewport(0, 0, W, H);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.ONE, gl.ONE);
+
+  const colorTex = target(gl, W, bandH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  const statsTex = target(gl, W, bandH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
+  const outFb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, outFb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, statsTex, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
 
   const accum = program(gl, ACCUM_FS);
-  gl.useProgram(accum);
+  const resolve = program(gl, RESOLVE_FS);
   const u = (n: string) => gl.getUniformLocation(accum, n);
+  gl.useProgram(accum);
   gl.uniform2f(u('outSize'), W, H);
   gl.uniform1i(u('img'), 0);
   gl.uniform1i(u('blender'), BLENDERS[opts.blender ?? 'feather']);
+  gl.useProgram(resolve);
+  gl.uniform1i(gl.getUniformLocation(resolve, 'accumTex'), 1);
+  gl.uniform1i(gl.getUniformLocation(resolve, 'momentTex'), 2);
 
   const tex = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0);
@@ -154,44 +165,64 @@ export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOption
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-
-  for (const f of frames) {
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, f.image);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    // qtoMat3 is row-major; transpose=true converts to GLSL's column-major.
-    gl.uniformMatrix3fv(u('worldToCam'), true, qtoMat3(qconj(f.quat)));
-    gl.uniform2f(u('imgSize'), f.image.width, f.image.height);
-    gl.uniform1f(u('focal'), f.focalPx);
-    gl.uniform3fv(u('gain'), f.gain ?? [1, 1, 1]);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  }
-  gl.disable(gl.BLEND);
-
-  // ---- Resolve ----
-  const colorTex = target(gl, W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
-  const statsTex = target(gl, W, H, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
-  const outFb = gl.createFramebuffer();
-  gl.bindFramebuffer(gl.FRAMEBUFFER, outFb);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, colorTex, 0);
-  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, statsTex, 0);
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
-  const resolve = program(gl, RESOLVE_FS);
-  gl.useProgram(resolve);
-  gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, accumTex);
   gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, accumTex);
+  gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, momentTex);
-  gl.uniform1i(gl.getUniformLocation(resolve, 'accumTex'), 0);
-  gl.uniform1i(gl.getUniformLocation(resolve, 'momentTex'), 1);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // Pitch range each frame can cover (conservative: half-diagonal FOV).
+  const ranges = frames.map((f) => {
+    const fwd = qrotate(f.quat, [0, 0, -1]);
+    const pitch = Math.asin(Math.max(-1, Math.min(1, fwd[2]))) / DEG;
+    const r = Math.atan(Math.hypot(f.image.width, f.image.height) / 2 / f.focalPx) / DEG;
+    return [pitch - r, pitch + r] as const;
+  });
 
   const rgba = new Uint8ClampedArray(W * H * 4);
   const stats = new Uint8ClampedArray(W * H * 4);
-  gl.readBuffer(gl.COLOR_ATTACHMENT0);
-  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
-  gl.readBuffer(gl.COLOR_ATTACHMENT1);
-  gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, stats);
+  let uploaded = -1;
+
+  for (let y0 = 0; y0 < H; y0 += bandH) {
+    const h = Math.min(bandH, H - y0);
+    // Band covers v ∈ [y0, y0+h) → pitch ∈ (90 − 180·(y0+h)/H, 90 − 180·y0/H].
+    const pMax = 90 - (180 * y0) / H;
+    const pMin = 90 - (180 * (y0 + h)) / H;
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
+    gl.viewport(0, 0, W, h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(accum);
+    gl.uniform1f(u('rowOffset'), y0);
+    gl.activeTexture(gl.TEXTURE0);
+
+    frames.forEach((f, k) => {
+      const [lo, hi] = ranges[k]!;
+      if (hi < pMin || lo > pMax) return;
+      if (uploaded !== k) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, f.image);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        uploaded = k;
+      }
+      // qtoMat3 is row-major; transpose=true converts to GLSL's column-major.
+      gl.uniformMatrix3fv(u('worldToCam'), true, qtoMat3(qconj(f.quat)));
+      gl.uniform2f(u('imgSize'), f.image.width, f.image.height);
+      gl.uniform1f(u('focal'), f.focalPx);
+      gl.uniform3fv(u('gain'), f.gain ?? [1, 1, 1]);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    });
+    gl.disable(gl.BLEND);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, outFb);
+    gl.useProgram(resolve);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.readPixels(0, 0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, rgba.subarray(y0 * W * 4, (y0 + h) * W * 4));
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.readPixels(0, 0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, stats.subarray(y0 * W * 4, (y0 + h) * W * 4));
+  }
 
   gl.getExtension('WEBGL_lose_context')?.loseContext();
   return { width: W, height: H, rgba, stats, ms: performance.now() - t0 };
