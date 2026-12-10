@@ -178,6 +178,65 @@ export function openNamePrompt(place: Promise<string | undefined>): Promise<stri
   });
 }
 
+export interface Choice<K extends string> {
+  key: K;
+  label: string;
+  /** primary = accent fill; danger = solid red; danger-outline = red outline. */
+  style?: 'primary' | 'danger' | 'danger-outline';
+}
+
+export interface ChoiceOptions<K extends string> {
+  title: string;
+  message?: string;
+  /** In order. Two sit side by side; more stack vertically. */
+  choices: Choice<K>[];
+}
+
+/**
+ * In-app dialog with large, easy-to-hit buttons. Resolves with the chosen
+ * key, or null if dismissed (backdrop tap or Escape). Each button gets the
+ * id `confirm-<key>`.
+ */
+export function openChoice<K extends string>(opts: ChoiceOptions<K>): Promise<K | null> {
+  const sheet = $('confirm-sheet');
+  const actions = $('confirm-actions');
+  $('confirm-title').textContent = opts.title;
+  const msg = $('confirm-message');
+  msg.textContent = opts.message ?? '';
+  msg.hidden = !opts.message;
+  actions.classList.toggle('stack', opts.choices.length > 2);
+  return new Promise((resolve) => {
+    const done = (v: K | null) => {
+      sheet.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      sheet.classList.remove('show');
+      actions.replaceChildren();
+      resolve(v);
+    };
+    actions.replaceChildren(
+      ...opts.choices.map((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.id = `confirm-${c.key}`;
+        b.textContent = c.label;
+        if (c.style) b.classList.add(c.style);
+        b.addEventListener('click', () => done(c.key));
+        return b;
+      }),
+    );
+    const onBackdrop = (e: MouseEvent) => {
+      if (e.target === sheet) done(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') done(null);
+    };
+    sheet.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+    sheet.classList.add('show');
+    (actions.querySelector('button:not(.danger):not(.danger-outline):not(.primary)') as HTMLElement | null)?.focus();
+  });
+}
+
 export interface ConfirmOptions {
   title: string;
   message?: string;
@@ -187,42 +246,17 @@ export interface ConfirmOptions {
   danger?: boolean;
 }
 
-/** In-app replacement for window.confirm() with large, easy-to-hit buttons. */
-export function openConfirm(opts: ConfirmOptions): Promise<boolean> {
-  const sheet = $('confirm-sheet');
-  const ok = $('confirm-ok');
-  const cancel = $('confirm-cancel');
-  $('confirm-title').textContent = opts.title;
-  const msg = $('confirm-message');
-  msg.textContent = opts.message ?? '';
-  msg.hidden = !opts.message;
-  ok.textContent = opts.confirmLabel;
-  ok.classList.toggle('danger', !!opts.danger);
-  cancel.textContent = opts.cancelLabel ?? 'Cancel';
-  sheet.classList.add('show');
-  cancel.focus();
-  return new Promise((resolve) => {
-    const done = (v: boolean) => {
-      ok.removeEventListener('click', onOk);
-      cancel.removeEventListener('click', onCancel);
-      sheet.removeEventListener('click', onBackdrop);
-      document.removeEventListener('keydown', onKey);
-      sheet.classList.remove('show');
-      resolve(v);
-    };
-    const onOk = () => done(true);
-    const onCancel = () => done(false);
-    const onBackdrop = (e: MouseEvent) => {
-      if (e.target === sheet) done(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') done(false);
-    };
-    ok.addEventListener('click', onOk);
-    cancel.addEventListener('click', onCancel);
-    sheet.addEventListener('click', onBackdrop);
-    document.addEventListener('keydown', onKey);
+/** In-app replacement for window.confirm(): buttons #confirm-cancel and #confirm-ok. */
+export async function openConfirm(opts: ConfirmOptions): Promise<boolean> {
+  const choice = await openChoice({
+    title: opts.title,
+    message: opts.message,
+    choices: [
+      { key: 'cancel', label: opts.cancelLabel ?? 'Cancel' },
+      { key: 'ok', label: opts.confirmLabel, style: opts.danger ? 'danger' : 'primary' },
+    ],
   });
+  return choice === 'ok';
 }
 
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;

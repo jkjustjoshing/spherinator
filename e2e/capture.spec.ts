@@ -233,11 +233,11 @@ test('capture exit asks before leaving a partial capture; deep link to a missing
   await captureYaws(page, [0]);
   await page.click('#capture-exit');
   await expect(page.locator('#confirm-sheet')).toBeVisible();
-  await page.click('#confirm-cancel');
+  await page.click('#confirm-stay');
   await expect(page.locator('#confirm-sheet')).toBeHidden();
   await expect(page).toHaveURL(/#\/capture$/);
   await page.click('#capture-exit');
-  await page.click('#confirm-ok');
+  await page.click('#confirm-save');
   // Then the name prompt; a typed name is saved before landing on the list.
   await page.fill('#name-input', 'Kitchen');
   await page.press('#name-input', 'Enter');
@@ -248,6 +248,17 @@ test('capture exit asks before leaving a partial capture; deep link to a missing
   await page.goto('/#/s/does-not-exist');
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.locator('#notice')).toHaveText('Capture not found');
+});
+
+test('leaving a partial capture can discard it', async ({ page }) => {
+  await startCapture(page);
+  await captureYaws(page, [0, 30]);
+  await page.click('#capture-exit');
+  await page.click('#confirm-discard');
+  await expect(page).toHaveURL(/#\/$/);
+  await expect(page.locator('#name-sheet')).toBeHidden();
+  await expect(page.locator('#list-empty')).toBeVisible();
+  await expect(page.locator('#session-list li')).toHaveCount(0);
 });
 
 test('refine renders a full-resolution sphere with GPano metadata', async ({ page }) => {
@@ -310,7 +321,7 @@ test('share from the list refines first, then offers the file', async ({ page })
   await startCapture(page);
   await captureYaws(page, [0, 30]);
   await page.click('#capture-exit');
-  await page.click('#confirm-ok');
+  await page.click('#confirm-save');
   await page.fill('#name-input', 'Two frames');
   await page.click('#name-form button[type=submit]');
   await expect(page.locator('#session-list li')).toHaveCount(1);
@@ -338,7 +349,7 @@ test('deleting a capture stops its full-quality job', async ({ page }) => {
   await startCapture(page);
   await captureYaws(page, [0, 30]);
   await page.click('#capture-exit');
-  await page.click('#confirm-ok');
+  await page.click('#confirm-save');
   await page.click('#name-skip');
   await expect(page.locator('#session-list li .progress')).toBeVisible();
   await rowMenu(page, 'delete');

@@ -22,7 +22,7 @@ import { type Route, Router } from './app/router';
 import { closeExport, initExportSheet, openExport } from './screens/export-sheet';
 import { ListScreen } from './screens/list';
 import { closeShare, initShareSheet } from './screens/share-sheet';
-import { closeMenu, notify, openConfirm, openNamePrompt } from './screens/sheets';
+import { closeMenu, notify, openChoice, openConfirm, openNamePrompt } from './screens/sheets';
 import { ViewerScreen } from './screens/viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -537,17 +537,34 @@ function leaveCapture() {
 async function exitCapture() {
   const n = session.frames.size;
   if (n > 0 && !session.complete) {
-    const ok = await openConfirm({
+    const choice = await openChoice({
       title: 'Leave now?',
-      message: `Your ${n} of ${targets.length} photos are saved and you can view them, but you can't add more later.`,
-      confirmLabel: 'Leave',
-      cancelLabel: 'Keep going',
-      danger: true,
+      message: `You've taken ${n} of ${targets.length} photos. If you save them you can view them, but you can't add more later.`,
+      choices: [
+        { key: 'save', label: 'Leave and save', style: 'danger-outline' },
+        { key: 'discard', label: 'Leave and discard', style: 'danger' },
+        { key: 'stay', label: 'Keep going' },
+      ],
     });
-    if (!ok) return;
+    if (choice === null || choice === 'stay') return;
+    if (choice === 'discard') {
+      await discardSession();
+      if (router.route?.name === 'capture') router.back();
+      return;
+    }
   }
   await askName();
   if (router.route?.name === 'capture') router.back();
+}
+
+/** Throw away the current capture and start an empty one in its place. */
+async function discardSession() {
+  const sess = session;
+  // Detach first so no more writes land, and leaving finishes an empty session.
+  newSession();
+  await flushWrites();
+  outputs.invalidate(sess.id);
+  await store?.deleteSession(sess.id);
 }
 
 async function begin() {
