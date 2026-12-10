@@ -6,7 +6,8 @@
  * Writes public/icon.svg (rounded, for browsers) and the PNG/ICO sizes the
  * manifest and iOS use. Full-bleed variants have no rounded corners (iOS and
  * Android apply their own mask); the maskable one keeps the artwork inside
- * the central safe zone.
+ * the central safe zone. Also renders public/og-image.png, the 1200x630
+ * social share card referenced by the Open Graph / Twitter meta tags.
  */
 import { writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
@@ -37,6 +38,21 @@ function svg({ rounded, scale = 1 }: { rounded: boolean; scale?: number }): stri
   </g>
 </svg>
 `;
+}
+
+/** 1200x630 social share card: icon artwork beside the name and tagline. */
+function shareCard(): string {
+  const icon = svg({ rounded: true }).replace('<svg ', '<svg width="360" height="360" ');
+  return `<div style="width:1200px;height:630px;box-sizing:border-box;display:flex;align-items:center;gap:72px;padding:0 96px;
+    background:linear-gradient(135deg, ${BG_TOP} 0%, ${BG_BOTTOM} 100%);
+    font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,system-ui,sans-serif;color:#13261d">
+  <div style="flex:none;filter:drop-shadow(0 24px 48px rgba(20,45,32,0.18))">${icon}</div>
+  <div style="display:flex;flex-direction:column;gap:20px">
+    <div style="font-size:92px;font-weight:800;letter-spacing:-0.03em;line-height:1">Spherinator</div>
+    <div style="font-size:40px;font-weight:500;line-height:1.25;color:#557064">Take 360° photo spheres<br/>right from your phone.</div>
+    <div style="margin-top:16px;font-size:30px;font-weight:700;color:${GREEN}">spherinator.app</div>
+  </div>
+</div>`;
 }
 
 /** ICO container holding a single PNG image. */
@@ -73,6 +89,9 @@ writeFileSync('public/pwa-192x192.png', await render(full, 192));
 writeFileSync('public/pwa-512x512.png', await render(full, 512));
 writeFileSync('public/apple-touch-icon-180x180.png', await render(full, 180));
 writeFileSync('public/maskable-icon-512x512.png', await render(svg({ rounded: false, scale: 0.74 }), 512));
+await page.setViewportSize({ width: 1200, height: 630 });
+await page.setContent(`<html><body style="margin:0">${shareCard()}</body></html>`);
+writeFileSync('public/og-image.png', await page.screenshot({ clip: { x: 0, y: 0, width: 1200, height: 630 } }));
 writeFileSync('public/favicon.ico', ico(await render(svg({ rounded: true }), 32), 32));
 await browser.close();
-console.log('icons written to public/');
+console.log('icons and share card written to public/');

@@ -174,6 +174,25 @@ body:not([data-route='capture']) #capture-exit {
 .list-header {
   max-width: 560px;
   margin: 8px auto 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.share-app-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 16px;
+  border: none;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: var(--accent-soft);
 }
 .list-header h1 {
   font-size: 30px;
