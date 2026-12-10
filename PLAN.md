@@ -137,7 +137,7 @@ Status (2026-12-10): 1–4 done (PRs #2, #3, #4, #6), 5 mostly done, 6 gain comp
 ## Deviations from the original plan
 - Capture markers are projected in JS from the pose quaternion (not a CSS `matrix3d` world) — same single source of truth, simpler and exact.
 - Yaw is zeroed at the first orientation reading after Begin (not the first capture).
-- OpenCV.js is loaded as a raw asset + evaluated (bundlers can't digest the 10MB UMD); custom build stays single-file (WASM embedded) for the same loader.
+- OpenCV.js is loaded as a raw asset + evaluated (bundlers can't digest the UMD); custom build (emsdk 3.1.64, not 2.0.10) stays single-file (WASM embedded): 7.3MB, refine ~28% faster than stock.
 - Synthetic fixtures (procedural scene, known poses/gains/FOV error) added so stitching could be developed before real captures existed.
 
 ## Post-MVP ideas
