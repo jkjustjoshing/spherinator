@@ -3,6 +3,7 @@ import { APP_VERSION, CAPTURE, CAMERA_LONG_SIDE_FOV_DEG, SCHEMA_VERSION } from '
 import type { GridConfig } from '../capture/grid';
 import type { CaptureSession } from '../capture/session';
 import type { Quat } from '../math/quat';
+import type { GeoFix, PlaceInfo } from '../storage/db';
 import { videoFocalPx, videoFovDeg } from '../capture/camera';
 import { CONVENTIONS, type FixtureMeta, type FixturePoses } from './format';
 
@@ -12,6 +13,9 @@ export interface ExportContext {
   yawZeroing: Quat;
   userAgent: string;
   screen: { width: number; height: number; devicePixelRatio: number };
+  name?: string;
+  location?: GeoFix | null;
+  place?: PlaceInfo;
 }
 
 export function fixtureName(createdAt: number): string {
@@ -32,6 +36,10 @@ export async function buildFixtureZip(session: CaptureSession, ctx: ExportContex
     appVersion: APP_VERSION,
     sessionId: session.id,
     createdAt: new Date(session.createdAt).toISOString(),
+    capturedAt: frames.length ? new Date(Math.max(...frames.map((f) => f.capturedAt))).toISOString() : undefined,
+    ...(ctx.name ? { name: ctx.name } : {}),
+    ...(ctx.location ? { location: ctx.location } : {}),
+    ...(ctx.place ? { place: ctx.place } : {}),
     exportedAt: new Date().toISOString(),
     frameCount: frames.length,
     grid: ctx.grid,

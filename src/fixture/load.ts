@@ -1,7 +1,7 @@
 import { type DecodeSize, decodeBlob } from '../stitch/types';
 import type { FixtureMeta, FixturePose, FixturePoses } from './format';
 import type { StitchFrame } from '../stitch/types';
-import { SCHEMA_VERSION } from '../config';
+import { MIN_FIXTURE_SCHEMA_VERSION, SCHEMA_VERSION } from '../config';
 
 export interface LoadedFixture {
   base: string;
@@ -16,8 +16,10 @@ export async function loadFixture(base: string): Promise<LoadedFixture> {
     return (await r.json()) as T;
   };
   const [meta, poses] = await Promise.all([get<FixtureMeta>('meta.json'), get<FixturePoses>('poses.json')]);
-  if (meta.schemaVersion !== SCHEMA_VERSION) {
-    throw new Error(`fixture schemaVersion ${meta.schemaVersion} != ${SCHEMA_VERSION}; needs migration`);
+  if (meta.schemaVersion < MIN_FIXTURE_SCHEMA_VERSION || meta.schemaVersion > SCHEMA_VERSION) {
+    throw new Error(
+      `fixture schemaVersion ${meta.schemaVersion} outside ${MIN_FIXTURE_SCHEMA_VERSION}..${SCHEMA_VERSION}; needs migration`,
+    );
   }
   return { base, meta, poses: poses.frames };
 }
