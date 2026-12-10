@@ -14,6 +14,7 @@ import { setupPwa } from './pwa';
 import { encodeEquirect, stitchSessionPreview } from './stitch/preview/session';
 import { findGaps } from './stitch/gaps';
 import { type SphereViewer, openSphereViewer } from './viewer/viewer';
+import { renderRefined } from './stitch/final';
 import { type SessionRecord, Store, openDb, requestPersistence } from './storage/db';
 import { SessionPersistence, loadSession } from './storage/persistence';
 import type { ExportContext } from './fixture/export';
@@ -46,6 +47,10 @@ const els = {
   viewer: $('viewer'),
   viewerStatus: $('viewer-status'),
   viewerClose: $<HTMLButtonElement>('viewer-close'),
+  viewerBadge: $('viewer-badge'),
+  refineBtn: $<HTMLButtonElement>('refine-btn'),
+  sharePanoBtn: $<HTMLButtonElement>('share-pano-btn'),
+  refineStatus: $('refine-status'),
   sessions: $('sessions'),
   sessionList: $('session-list'),
   storageInfo: $('storage-info'),
@@ -126,6 +131,7 @@ function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
   if (confirm('Retake this frame?')) {
     session.remove(t.id);
+    invalidateOutputs(session);
     persist(persistence?.removeFrame(t.id));
     doneDismissed = false;
     updateCounts();
@@ -262,6 +268,7 @@ async function capture(target: Target, pose: PoseSample) {
       preview: enc.preview,
     };
     session.add(captured);
+    invalidateOutputs(session);
     persist(persistence?.addFrame(captured));
     const el = markerEls.get(target.id)!;
     el.classList.remove('just-captured');
@@ -365,6 +372,16 @@ els.restart.addEventListener('click', () => {
 let sphereViewer: SphereViewer | null = null;
 let panoUrl: string | null = null;
 let viewing = false;
+let refining = false;
+/** What the viewer currently shows. */
+let shown: { sess: CaptureSession; live: boolean; blob: Blob; kind: 'preview' | 'refined' } | null = null;
+/** In-memory fallback when IndexedDB is unavailable. */
+const memoryOutputs = new Map<string, { kind: 'preview' | 'refined'; blob: Blob; gaps: StoredGap[] }>();
+
+function invalidateOutputs(sess: CaptureSession) {
+  memoryOutputs.delete(`${sess.id}:preview`);
+  memoryOutputs.delete(`${sess.id}:refined`);
+}
 
 interface StoredGap {
   id: string;
@@ -372,7 +389,28 @@ interface StoredGap {
   pitch: number;
 }
 
-/** Stitch (or reuse the cached stitch of) a session and show it in the viewer. */
+async function cachedOutput(sess: CaptureSession, kind: 'preview' | 'refined') {
+  const o = await store?.getOutput(sess.id, kind);
+  if (o) return { blob: o.blob, gaps: (o.metrics.gaps as StoredGap[] | undefined) ?? [] };
+  const m = memoryOutputs.get(`${sess.id}:${kind}`);
+  return m && m.kind === kind ? m : null;
+}
+
+async function saveOutput(
+  sess: CaptureSession,
+  kind: 'preview' | 'refined',
+  blob: Blob,
+  width: number,
+  height: number,
+  metrics: Record<string, unknown>,
+) {
+  memoryOutputs.set(`${sess.id}:${kind}`, { kind, blob, gaps: (metrics.gaps as StoredGap[]) ?? [] });
+  if (store && (await store.getSession(sess.id))) {
+    await store.putOutput({ sessionId: sess.id, kind, blob, width, height, createdAt: Date.now(), metrics });
+  }
+}
+
+/** Show a session in the viewer: refined render if available, else the (cached) preview stitch. */
 async function openViewer(sess: CaptureSession = session, live = true) {
   if (viewing || sess.frames.size === 0) return;
   viewing = true;
@@ -381,60 +419,124 @@ async function openViewer(sess: CaptureSession = session, live = true) {
   els.viewerStatus.textContent = 'Stitching preview…';
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   try {
-    let blob: Blob;
-    let gaps: StoredGap[];
-    const cached = await store?.getOutput(sess.id, 'preview');
-    if (cached) {
-      blob = cached.blob;
-      gaps = (cached.metrics.gaps as StoredGap[] | undefined) ?? [];
-    } else {
+    const refined = await cachedOutput(sess, 'refined');
+    let preview = refined ? null : await cachedOutput(sess, 'preview');
+    if (!refined && !preview) {
       const out = await stitchSessionPreview(sess);
-      gaps = findGaps(out, sess.targets).map((g: Gap) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
-      blob = await encodeEquirect(out);
-      if (store && (await store.getSession(sess.id))) {
-        persist(
-          store.putOutput({
-            sessionId: sess.id,
-            kind: 'preview',
-            blob,
-            width: out.width,
-            height: out.height,
-            createdAt: Date.now(),
-            metrics: { gaps, stitchMs: out.ms },
-          }),
-        );
-      }
+      const gaps = findGaps(out, sess.targets).map((g: Gap) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
+      const blob = await encodeEquirect(out);
+      preview = { blob, gaps };
+      persist(saveOutput(sess, 'preview', blob, out.width, out.height, { gaps, stitchMs: out.ms }));
     }
+    const use = (refined ?? preview)!;
     if (!viewing) return;
-    panoUrl = URL.createObjectURL(blob);
-    els.viewerStatus.textContent = '';
-    const name = (id: string) => {
-      const t = sess.targets.find((x) => x.id === id);
-      return t ? describeTarget(t) : id;
-    };
-    sphereViewer = await openSphereViewer(
-      els.viewer,
-      panoUrl,
-      gaps.map((g) => ({
-        id: g.id,
-        yaw: g.yaw,
-        pitch: g.pitch,
-        tooltip: live ? `Gap: tap to retake the ${name(g.id)} frame` : `Gap near the ${name(g.id)} frame`,
-      })),
-      (id) => {
-        if (!live) return;
-        if (session.frames.has(id) && !confirm(`Retake the ${name(id)} frame?`)) return;
-        session.remove(id);
-        persist(persistence?.removeFrame(id));
-        doneDismissed = false;
-        updateCounts();
-        closeViewer();
-      },
-    );
+    await showPano(sess, live, use.blob, use.gaps, refined ? 'refined' : 'preview');
   } catch (err) {
     els.viewerStatus.textContent = `Preview failed: ${String(err)}`;
     console.error(err);
   }
+}
+
+async function showPano(sess: CaptureSession, live: boolean, blob: Blob, gaps: StoredGap[], kind: 'preview' | 'refined') {
+  sphereViewer?.destroy();
+  if (panoUrl) URL.revokeObjectURL(panoUrl);
+  shown = { sess, live, blob, kind };
+  panoUrl = URL.createObjectURL(blob);
+  els.viewerStatus.textContent = '';
+  els.viewerBadge.textContent = kind === 'refined' ? 'Refined' : 'Preview';
+  els.refineBtn.hidden = kind === 'refined' || sess.frames.size < 2;
+  els.refineBtn.disabled = false;
+  els.sharePanoBtn.hidden = kind !== 'refined';
+  const name = (id: string) => {
+    const t = sess.targets.find((x) => x.id === id);
+    return t ? describeTarget(t) : id;
+  };
+  sphereViewer = await openSphereViewer(
+    els.viewer,
+    panoUrl,
+    gaps.map((g) => ({
+      id: g.id,
+      yaw: g.yaw,
+      pitch: g.pitch,
+      tooltip: live ? `Gap: tap to retake the ${name(g.id)} frame` : `Gap near the ${name(g.id)} frame`,
+    })),
+    (id) => {
+      if (!live || refining) return;
+      if (session.frames.has(id) && !confirm(`Retake the ${name(id)} frame?`)) return;
+      session.remove(id);
+      persist(persistence?.removeFrame(id));
+      invalidateOutputs(session);
+      doneDismissed = false;
+      updateCounts();
+      closeViewer();
+    },
+  );
+}
+
+const PHASE_LABEL = { matching: 'Matching features', stitching: 'Stitching full resolution', encoding: 'Encoding' };
+
+async function refineShown() {
+  if (!shown || refining) return;
+  const { sess, live } = shown;
+  refining = true;
+  els.refineBtn.disabled = true;
+  let lock: WakeLockSentinel | null = null;
+  try {
+    lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  } catch {
+    lock = null;
+  }
+  const setStatus = (t: string) => (els.refineStatus.textContent = t);
+  let failed: string | null = null;
+  els.refineStatus.hidden = false;
+  try {
+    const r = await renderRefined(sess, (phase, x) =>
+      setStatus(`${PHASE_LABEL[phase]}… ${Math.round(x * 100)}% · keep the app open`),
+    );
+    const gaps = (await cachedOutput(sess, 'preview'))?.gaps ?? [];
+    await saveOutput(sess, 'refined', r.blob, r.width, r.height, {
+      ...r.metrics,
+      gaps,
+      quats: r.quats,
+      focalScale: r.focalScale,
+    }).catch((err: unknown) => showNotice(`Refined image not saved: ${String(err)}`, 4000));
+    if (store) {
+      const rec = await store.getSession(sess.id);
+      if (rec) await store.putSession({ ...rec, status: 'stitched', updatedAt: Date.now() });
+    }
+    console.info('refined', r.metrics);
+    if (viewing) await showPano(sess, live, r.blob, gaps, 'refined');
+  } catch (err) {
+    console.error(err);
+    failed = `Refinement failed: ${String(err)}`;
+    els.refineBtn.disabled = false;
+  } finally {
+    refining = false;
+    if (failed) {
+      els.refineStatus.textContent = failed;
+      setTimeout(() => (els.refineStatus.hidden = true), 8000);
+    } else els.refineStatus.hidden = true;
+    void lock?.release().catch(() => undefined);
+  }
+}
+
+async function sharePano() {
+  if (!shown) return;
+  const file = new File([shown.blob], `${fixtureName(shown.sess.createdAt)}-sphere.jpg`, { type: 'image/jpeg' });
+  if (navigator.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file], title: file.name }).catch((err: unknown) => {
+      if ((err as Error).name !== 'AbortError') showNotice(`Share failed: ${String(err)}`);
+    });
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
 function describeTarget(t: Target): string {
@@ -445,7 +547,9 @@ function describeTarget(t: Target): string {
 }
 
 function closeViewer() {
+  if (refining && !confirm('Refinement is running. Close anyway? (It will finish in the background while the app is open.)')) return;
   viewing = false;
+  shown = null;
   sphereViewer?.destroy();
   sphereViewer = null;
   if (panoUrl) URL.revokeObjectURL(panoUrl);
@@ -456,6 +560,8 @@ function closeViewer() {
 els.viewBtn.addEventListener('click', () => void openViewer());
 els.doneView.addEventListener('click', () => void openViewer());
 els.viewerClose.addEventListener('click', closeViewer);
+els.refineBtn.addEventListener('click', () => void refineShown());
+els.sharePanoBtn.addEventListener('click', () => void sharePano());
 
 // ---------- Saved sessions ----------
 function formatBytes(n: number): string {

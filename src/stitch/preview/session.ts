@@ -1,7 +1,7 @@
 import type { CaptureSession } from '../../capture/session';
 import { videoFocalPx } from '../../capture/camera';
 import type { StitchFrame, StitchOutput } from '../types';
-import { stitchPreview } from './webgl';
+import { stitchEquirect } from './webgl';
 
 /** Stitch a capture session's 1024px previews into an equirect. */
 export async function stitchSessionPreview(session: CaptureSession, width = 4096): Promise<StitchOutput> {
@@ -11,15 +11,17 @@ export async function stitchSessionPreview(session: CaptureSession, width = 4096
       return {
         id: f.targetId,
         image,
+        width: image.width,
+        height: image.height,
         quat: f.quat,
         focalPx: videoFocalPx(f.width, f.height) * (image.width / f.width),
       };
     }),
   );
   try {
-    return stitchPreview(frames, { width, blender: 'feather' });
+    return await stitchEquirect(frames, { width, blender: 'feather' });
   } finally {
-    frames.forEach((f) => f.image.close());
+    frames.forEach((f) => f.image?.close());
   }
 }
 

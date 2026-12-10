@@ -3,7 +3,7 @@
  * in headless Chromium; harness/run.ts drives it via Playwright.
  */
 import { loadFixture, loadFrames, type FrameLoadOptions } from '../src/fixture/load';
-import { stitchPreview } from '../src/stitch/preview/webgl';
+import { stitchEquirect } from '../src/stitch/preview/webgl';
 import { computeMetrics } from '../src/stitch/metrics';
 import type { Blender, StitchOutput } from '../src/stitch/types';
 import { type Quat, qfromDeviceOrientation } from '../src/math/quat';
@@ -116,6 +116,7 @@ async function run(o: RunOptions) {
     resolution: o.resolution,
     pose: o.pose,
     focalPx: o.trueFocal && synthetic?.trueFocalPx ? synthetic.trueFocalPx : undefined,
+    lazy: true,
   });
   const loadMs = performance.now() - t0;
 
@@ -129,14 +130,14 @@ async function run(o: RunOptions) {
       o.resolution === 'preview'
         ? frames
         : await loadFrames(fx, { resolution: 'preview', pose: o.pose });
-    const r = await refineInWorker(previews);
+    const r = await refineInWorker(previews.map((f) => ({ id: f.id, image: f.image!, quat: f.quat, focalPx: f.focalPx })));
     refinedQuats = r.quats;
     refinedFocalScale = r.focalPx / previews[0]!.focalPx;
     frames.forEach((f, k) => {
       f.quat = r.quats[k]!;
       f.focalPx *= refinedFocalScale;
     });
-    if (previews !== frames) previews.forEach((f) => f.image.close());
+    if (previews !== frames) previews.forEach((f) => f.image?.close());
     refined = {
       reprojBeforeMedianDeg: pct(r.residualsBeforeDeg, 0.5),
       reprojBeforeP95Deg: pct(r.residualsBeforeDeg, 0.95),
@@ -154,8 +155,8 @@ async function run(o: RunOptions) {
   }
 
   status.textContent = `stitching ${o.fixture}`;
-  const out = stitchPreview(frames, { width: o.width, blender: o.blender, bandHeight: o.bandHeight });
-  frames.forEach((f) => f.image.close());
+  const out = await stitchEquirect(frames, { width: o.width, blender: o.blender, bandHeight: o.bandHeight });
+  frames.forEach((f) => f.image?.close());
   const metrics = computeMetrics(out);
 
   const pano: Image = { width: out.width, height: out.height, data: out.rgba };

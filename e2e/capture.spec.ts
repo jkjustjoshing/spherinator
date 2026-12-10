@@ -150,3 +150,37 @@ test('sessions persist across reloads and can be viewed, exported and deleted', 
   await expect(page.locator('#sessions')).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test('refine renders a full-resolution sphere with GPano metadata', async ({ page }) => {
+  test.setTimeout(300_000);
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+  for (const [i, yaw] of [0, 30, 60].entries()) {
+    await holdPose(page, yaw, 0, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+  await page.waitForTimeout(500);
+
+  await page.click('#view-btn');
+  await expect(page.locator('#viewer-badge')).toHaveText('Preview', { timeout: 30_000 });
+  await page.click('#refine-btn');
+  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 240_000 });
+  await expect(page.locator('#share-pano-btn')).toBeVisible();
+
+  // Desktop Chromium can't share files → falls back to a download.
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-pano-btn')]);
+  const bytes = readFileSync(await download.path());
+  expect([bytes[0], bytes[1]]).toEqual([0xff, 0xd8]);
+  const text = bytes.subarray(0, 4096).toString('latin1');
+  expect(text).toContain('GPano:ProjectionType="equirectangular"');
+  expect(text).toContain('GPano:FullPanoWidthPixels="8192"');
+
+  // Reopening uses the stored refined render.
+  await page.click('#viewer-close');
+  await page.click('#view-btn');
+  await expect(page.locator('#viewer-badge')).toHaveText('Refined', { timeout: 30_000 });
+  expect(errors).toEqual([]);
+});

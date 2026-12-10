@@ -203,6 +203,9 @@ importers:
       idb:
         specifier: ^8.0.4
         version: 8.0.4
+      jpeg-js:
+        specifier: ^0.4.4
+        version: 0.4.4
     devDependencies:
       '@playwright/test':
         specifier: ^1.65.2
@@ -216,9 +219,6 @@ importers:
       fake-indexeddb:
         specifier: ^6.2.9
         version: 6.2.9
-      jpeg-js:
-        specifier: ^0.4.4
-        version: 0.4.4
       tsx:
         specifier: ^4.23.15
         version: 4.23.15

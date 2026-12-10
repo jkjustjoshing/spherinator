@@ -28,6 +28,8 @@ export interface FrameLoadOptions {
   pose?: 'quat' | 'quatTrue';
   /** Override focal length (full-frame px), e.g. the synthetic true focal. */
   focalPx?: number;
+  /** Decode on demand inside the stitcher instead of up front (full-res memory). */
+  lazy?: boolean;
 }
 
 export async function loadFrames(fx: LoadedFixture, opts: FrameLoadOptions): Promise<StitchFrame[]> {
@@ -35,11 +37,24 @@ export async function loadFrames(fx: LoadedFixture, opts: FrameLoadOptions): Pro
   return Promise.all(
     fx.poses.map(async (p) => {
       const path = opts.resolution === 'preview' ? p.preview : p.file;
-      const r = await fetch(`${fx.base}/${path}`);
-      if (!r.ok) throw new Error(`${path}: ${r.status}`);
-      const image = await createImageBitmap(await r.blob());
+      const fetchBitmap = async () => {
+        const r = await fetch(`${fx.base}/${path}`);
+        if (!r.ok) throw new Error(`${path}: ${r.status}`);
+        return createImageBitmap(await r.blob());
+      };
       const quat = opts.pose === 'quatTrue' && p.quatTrue ? p.quatTrue : p.quat;
-      return { id: p.targetId, image, quat, focalPx: fullFocal * (image.width / p.width) };
+      if (opts.lazy && opts.resolution === 'full') {
+        return { id: p.targetId, load: fetchBitmap, width: p.width, height: p.height, quat, focalPx: fullFocal };
+      }
+      const image = await fetchBitmap();
+      return {
+        id: p.targetId,
+        image,
+        width: image.width,
+        height: image.height,
+        quat,
+        focalPx: fullFocal * (image.width / p.width),
+      };
     }),
   );
 }

@@ -1,5 +1,6 @@
 /**
- * Sensor-only preview stitcher (WebGL2).
+ * Equirect stitcher (WebGL2): used for the sensor-only preview and, with
+ * refined poses and full-res frames, the final render.
  *
  * For each output equirect pixel, each frame is a pinhole camera with a known
  * pose: project the pixel's direction into the frame and sample it.
@@ -107,7 +108,7 @@ function target(gl: WebGL2RenderingContext, w: number, h: number, internal: numb
 
 const BLENDERS: Record<Blender, number> = { feather: 0, average: 1, nearest: 2 };
 
-export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOptions): StitchOutput {
+export async function stitchEquirect(frames: readonly StitchFrame[], opts: StitchOptions): Promise<StitchOutput> {
   const t0 = performance.now();
   const W = opts.width;
   const H = W / 2;
@@ -174,13 +175,15 @@ export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOption
   const ranges = frames.map((f) => {
     const fwd = qrotate(f.quat, [0, 0, -1]);
     const pitch = Math.asin(Math.max(-1, Math.min(1, fwd[2]))) / DEG;
-    const r = Math.atan(Math.hypot(f.image.width, f.image.height) / 2 / f.focalPx) / DEG;
+    const r = Math.atan(Math.hypot(f.width, f.height) / 2 / f.focalPx) / DEG;
     return [pitch - r, pitch + r] as const;
   });
 
   const rgba = new Uint8ClampedArray(W * H * 4);
-  const stats = new Uint8ClampedArray(W * H * 4);
+  const wantStats = opts.stats ?? true;
+  const stats = new Uint8ClampedArray(wantStats ? W * H * 4 : 0);
   let uploaded = -1;
+  const nBands = Math.ceil(H / bandH);
 
   for (let y0 = 0; y0 < H; y0 += bandH) {
     const h = Math.min(bandH, H - y0);
@@ -198,21 +201,27 @@ export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOption
     gl.uniform1f(u('rowOffset'), y0);
     gl.activeTexture(gl.TEXTURE0);
 
-    frames.forEach((f, k) => {
+    for (let k = 0; k < frames.length; k++) {
+      const f = frames[k]!;
       const [lo, hi] = ranges[k]!;
-      if (hi < pMin || lo > pMax) return;
+      if (hi < pMin || lo > pMax) continue;
       if (uploaded !== k) {
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, f.image);
+        const img = f.image ?? (await f.load!());
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, img);
         gl.generateMipmap(gl.TEXTURE_2D);
+        if (!f.image) img.close();
         uploaded = k;
       }
+      gl.useProgram(accum);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
       // qtoMat3 is row-major; transpose=true converts to GLSL's column-major.
       gl.uniformMatrix3fv(u('worldToCam'), true, qtoMat3(qconj(f.quat)));
-      gl.uniform2f(u('imgSize'), f.image.width, f.image.height);
+      gl.uniform2f(u('imgSize'), f.width, f.height);
       gl.uniform1f(u('focal'), f.focalPx);
       gl.uniform3fv(u('gain'), f.gain ?? [1, 1, 1]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    });
+    }
     gl.disable(gl.BLEND);
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, outFb);
@@ -220,8 +229,11 @@ export function stitchPreview(frames: readonly StitchFrame[], opts: StitchOption
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.readPixels(0, 0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, rgba.subarray(y0 * W * 4, (y0 + h) * W * 4));
-    gl.readBuffer(gl.COLOR_ATTACHMENT1);
-    gl.readPixels(0, 0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, stats.subarray(y0 * W * 4, (y0 + h) * W * 4));
+    if (wantStats) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT1);
+      gl.readPixels(0, 0, W, h, gl.RGBA, gl.UNSIGNED_BYTE, stats.subarray(y0 * W * 4, (y0 + h) * W * 4));
+    }
+    opts.onProgress?.((y0 / bandH + 1) / nBands);
   }
 
   gl.getExtension('WEBGL_lose_context')?.loseContext();
