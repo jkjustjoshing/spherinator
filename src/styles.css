@@ -214,15 +214,14 @@ body:not([data-route='capture']) #capture-exit {
 .list-message p {
   margin: 4px 0;
 }
+/* The app icon (public/icon.svg, from `pnpm icons`). */
 .empty-icon {
-  width: 72px;
-  height: 72px;
+  width: 88px;
+  height: 88px;
   margin: 0 auto 16px;
-  border-radius: 50%;
-  background:
-    radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.5), transparent 40%),
-    linear-gradient(135deg, var(--accent), var(--warm));
-  opacity: 0.85;
+  border-radius: 22%;
+  background: url('/icon.svg') center / contain no-repeat;
+  box-shadow: 0 8px 24px var(--shadow);
 }
 #session-list {
   list-style: none;
