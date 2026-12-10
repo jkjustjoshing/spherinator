@@ -24,6 +24,10 @@ export const CAPTURE = {
 /**
  * iPhone 16 main camera, 26mm-equivalent on a 4:3 sensor: FOV across the
  * LONG side of the frame. Short-side FOV is derived from the actual stream
- * aspect. First fixture will measure the real (stabilization-cropped) value.
+ * aspect. Nominal 26mm is 67.3°. Bundle adjustment on real fixtures:
+ *   outdoor-1-partial (far scene, matches mostly on distant buildings): ×1.018 → 66.4°
+ *   indoor-1 (near objects): ×1.067 → 63.9°, biased: pivoting around the body
+ *     instead of the lens adds parallax that BA absorbs as a longer focal.
+ * Use the far-scene value. Refinement still solves focal per session.
  */
-export const CAMERA_LONG_SIDE_FOV_DEG = 67.3;
+export const CAMERA_LONG_SIDE_FOV_DEG = 66.4;

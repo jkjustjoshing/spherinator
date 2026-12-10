@@ -1,0 +1,10 @@
+{
+  "coverage": 0.7665237911581014,
+  "overlap": 0.6254133723351402,
+  "holeZenith": 0.3369830977120827,
+  "holeNadir": 1,
+  "seamErrorRaw": 22.321654522194475,
+  "seamErrorRawP95": 63.75,
+  "stitchMs": 3998,
+  "loadMs": 69.19999998807907
+}

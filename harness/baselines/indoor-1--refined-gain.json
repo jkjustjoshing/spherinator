@@ -1,0 +1,23 @@
+{
+  "coverage": 1,
+  "overlap": 0.7770709885187638,
+  "holeZenith": 0,
+  "holeNadir": 0,
+  "seamErrorRaw": 12.125181255226305,
+  "seamErrorRawP95": 36.5,
+  "seamErrorCompensated": 8.29204282667818,
+  "seamErrorCompensatedP95": 32,
+  "reprojBeforeMedianDeg": 2.295540890319239,
+  "reprojBeforeP95Deg": 6.4596664118866975,
+  "reprojMedianDeg": 0.23773246121990607,
+  "reprojP95Deg": 1.5015034362647928,
+  "matchCount": 4470,
+  "pairsMatched": 43,
+  "pairsTried": 120,
+  "minKeypoints": 0,
+  "focalScale": 1.0659184487236173,
+  "refineMs": 5953,
+  "refineLoadMs": 222.29999995231628,
+  "stitchMs": 1745.300000011921,
+  "loadMs": 36.5
+}

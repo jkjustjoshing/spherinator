@@ -106,7 +106,9 @@ export function matchFrames(
     nFeatures: 3000,
     maxPairAngleDeg: 75,
     ratio: 0.8,
-    gatePx: 120,
+    // Real iPhone sensor poses are off by up to ~6° (p95) before refinement,
+    // worse at the poles; 120 px rejected every nadir match on indoor-1.
+    gatePx: 250,
     ransacPx: 3,
     maxPerPair: 300,
     minInliers: 12,
