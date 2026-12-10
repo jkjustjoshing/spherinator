@@ -21,6 +21,7 @@
 import { type Quat, type Vec3, qconj, qtoMat3 } from '../math/quat';
 import { dirFromEquirect } from './equirect';
 import { FlowGraph } from './maxflow';
+import { smallPixels } from './gain';
 
 export interface SeamFrame {
   /** Small RGBA copy of the frame. */
@@ -358,17 +359,51 @@ function boxBlur(src: Float32Array, W: number, H: number, r: number): Float32Arr
   return out;
 }
 
-/** Compute seams for stitch frames from their (already decoded) images. */
+/** Plain-data form of a SeamResult (structured-clone / transfer friendly). */
+export interface PackedSeams {
+  width: number;
+  height: number;
+  labels: Int16Array;
+  /** All frames' masks back to back: frame k at [k·w·h, (k+1)·w·h). */
+  masks: Uint8Array;
+  stats: SeamResult['stats'];
+}
+
+export function packSeams(r: SeamResult, frameCount: number): PackedSeams {
+  const n = r.width * r.height;
+  const masks = new Uint8Array(n * frameCount);
+  for (let k = 0; k < frameCount; k++) masks.set(r.mask(k), k * n);
+  return { width: r.width, height: r.height, labels: r.labels, masks, stats: r.stats };
+}
+
+export function unpackSeams(p: PackedSeams): SeamResult {
+  const n = p.width * p.height;
+  return { ...p, mask: (k) => p.masks.subarray(k * n, (k + 1) * n) };
+}
+
+/**
+ * Compute seams for stitch frames from their (already decoded) images.
+ * Downscaling happens here (a quick canvas draw); the graph cuts run in a
+ * Web Worker so the UI stays responsive.
+ */
 export async function seamsForImages(
   frames: { image: ImageBitmap; quat: Quat; focalPx: number; gain?: [number, number, number]; origin?: Vec3 }[],
   opts?: SeamOptions,
 ): Promise<SeamResult> {
-  const { smallPixels } = await import('./gain');
-  return computeSeams(
-    frames.map((f) => {
-      const sp = smallPixels(f.image, 384);
-      return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
-    }),
-    opts,
-  );
+  const small: SeamFrame[] = frames.map((f) => {
+    const sp = smallPixels(f.image, 384);
+    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
+  });
+  const worker = new Worker(new URL('./seams.worker.ts', import.meta.url), { type: 'module' });
+  try {
+    const packed = await new Promise<PackedSeams>((resolve, reject) => {
+      worker.onmessage = (e: MessageEvent<{ ok: boolean; result?: PackedSeams; error?: string }>) =>
+        e.data.ok ? resolve(e.data.result!) : reject(new Error(e.data.error));
+      worker.onerror = (e) => reject(new Error(e.message || 'seams worker error'));
+      worker.postMessage({ frames: small, opts }, small.map((f) => f.pixels.buffer as ArrayBuffer));
+    });
+    return unpackSeams(packed);
+  } finally {
+    worker.terminate();
+  }
 }

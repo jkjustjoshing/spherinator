@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FlowGraph } from './maxflow';
-import { computeSeams, type SeamFrame } from './seams';
+import { computeSeams, packSeams, type SeamFrame, unpackSeams } from './seams';
 import { DEG, qfromAxisAngle, qmul } from '../math/quat';
 import { dirFromYawPitch } from '../math/orientation';
 import { equirectFromDir } from './equirect';
@@ -91,5 +91,13 @@ describe('computeSeams', () => {
     const { u, v } = equirectFromDir(dirFromYawPitch(-15, 0));
     const p = Math.floor(v * r.height) * r.width + Math.floor(u * r.width);
     expect(m0[p]! + m1[p]!).toBe(255);
+  });
+
+  it('packs and unpacks masks for transfer from a worker', () => {
+    const r = computeSeams([frame(-15, false), frame(15, true)], { gridWidth: 360 });
+    const u = unpackSeams(structuredClone(packSeams(r, 2)));
+    expect(u.labels).toEqual(r.labels);
+    expect(Array.from(u.mask(0))).toEqual(Array.from(r.mask(0)));
+    expect(Array.from(u.mask(1))).toEqual(Array.from(r.mask(1)));
   });
 });
