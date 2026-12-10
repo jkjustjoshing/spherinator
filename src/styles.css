@@ -892,7 +892,8 @@ body.debug #progress-track {
     opacity: 1;
   }
 }
-#rename-input {
+#rename-input,
+#name-input {
   font: 17px var(--font); /* ≥16px: no iOS zoom-on-focus */
   color: var(--text);
   background: var(--surface-2);
@@ -902,12 +903,45 @@ body.debug #progress-track {
   -webkit-user-select: text;
   user-select: text;
 }
-#rename-input:focus {
+#rename-input:focus,
+#name-input:focus {
   outline: none;
   border-color: var(--accent);
 }
-#rename-hint {
+#rename-hint,
+#name-hint {
   font-size: 13px;
+}
+/* Confirm dialog: bigger-than-native buttons, side by side. */
+#confirm-sheet {
+  z-index: 26;
+}
+.confirm-card {
+  padding: 28px 20px 20px;
+}
+#confirm-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 6px;
+}
+#confirm-actions.stack {
+  flex-direction: column;
+  gap: 10px;
+}
+#confirm-actions button {
+  flex: 1;
+  min-height: 60px;
+  font-size: 18px;
+  border-radius: 16px;
+}
+#confirm-actions button.danger {
+  color: #fff;
+  background: var(--danger);
+}
+#confirm-actions button.danger-outline {
+  color: var(--danger);
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--danger);
 }
 #share-progress {
   margin: 4px 0 8px;

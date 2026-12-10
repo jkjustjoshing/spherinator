@@ -22,7 +22,7 @@ import { type Route, Router } from './app/router';
 import { closeExport, initExportSheet, openExport } from './screens/export-sheet';
 import { ListScreen } from './screens/list';
 import { closeShare, initShareSheet } from './screens/share-sheet';
-import { closeMenu, notify } from './screens/sheets';
+import { closeMenu, notify, openChoice, openConfirm, openNamePrompt } from './screens/sheets';
 import { ViewerScreen } from './screens/viewer';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -91,6 +91,7 @@ function deviceInfo(): SessionRecord['device'] {
 
 function newSession() {
   session = new CaptureSession(targets);
+  namePrompted = false;
   attachPersistence();
 }
 
@@ -122,6 +123,9 @@ let armed = false;
 let busy = false;
 let lastAssessment: Assessment | null = null;
 let doneDismissed = false;
+/** The name prompt has been shown (or is showing) for the current session. */
+let namePrompted = false;
+let naming = false;
 /** Transient status message that overrides the live status until `until`. */
 let notice: { text: string; until: number } | null = null;
 
@@ -135,14 +139,15 @@ for (const t of targets) {
   const m = document.createElement('div');
   m.className = 'marker';
   m.dataset.id = t.id;
-  m.addEventListener('click', () => onMarkerTap(t));
+  m.addEventListener('click', () => void onMarkerTap(t));
   els.markers.appendChild(m);
   markerEls.set(t.id, m);
 }
 
-function onMarkerTap(t: Target) {
+async function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
-  if (confirm('Retake this frame?')) {
+  if (await openConfirm({ title: 'Retake this frame?', confirmLabel: 'Retake' })) {
+    if (!session.frames.has(t.id)) return;
     session.remove(t.id);
     outputs.invalidate(session.id);
     persist(persistence?.removeFrame(t.id));
@@ -360,7 +365,35 @@ function updateCounts() {
   els.progress.style.width = `${(100 * n) / total}%`;
   els.exportBtn.disabled = n === 0;
   els.viewBtn.disabled = n === 0;
-  if (session.complete && !doneDismissed) setTimeout(() => els.done.classList.add('show'), 400);
+  if (!session.complete || doneDismissed) return;
+  if (!namePrompted) {
+    // Name it first, then offer the next steps.
+    void askName().then(() => {
+      if (session.complete && !doneDismissed && router.route?.name === 'capture') els.done.classList.add('show');
+    });
+  } else if (!naming) setTimeout(() => els.done.classList.add('show'), 400);
+}
+
+/**
+ * Ask for a name for the current capture, once. Skipping leaves it unnamed,
+ * so it goes by its place name (looked up now, while likely still online).
+ */
+async function askName(): Promise<void> {
+  const s = store;
+  const sess = session;
+  if (namePrompted || !s || !sess.frames.size) return;
+  namePrompted = true;
+  naming = true;
+  try {
+    await flushWrites();
+    const rec = await s.getSession(sess.id);
+    if (!rec) return;
+    const place = (rec.place ? Promise.resolve(rec) : ensurePlace(s, rec)).then((r) => r?.place?.label);
+    const name = await openNamePrompt(place);
+    if (name) await s.updateSession(sess.id, { name, updatedAt: Date.now() });
+  } finally {
+    naming = false;
+  }
 }
 
 // ---------- Export / viewer (live session) ----------
@@ -404,8 +437,18 @@ els.doneClose.addEventListener('click', () => {
   doneDismissed = true;
   els.done.classList.remove('show');
 });
-els.restart.addEventListener('click', () => {
-  if (session.frames.size && !session.complete && !confirm('Start a new sphere? This one stays saved in your spheres.')) return;
+els.restart.addEventListener('click', async () => {
+  if (
+    session.frames.size &&
+    !session.complete &&
+    !(await openConfirm({
+      title: 'Start a new sphere?',
+      message: 'This one stays saved in your spheres.',
+      confirmLabel: 'Start new',
+    }))
+  )
+    return;
+  await askName();
   finishSession(session);
   newSession();
   tracker.reset();
@@ -491,13 +534,37 @@ function leaveCapture() {
   finishSession(session);
 }
 
-function exitCapture() {
+async function exitCapture() {
   const n = session.frames.size;
   if (n > 0 && !session.complete) {
-    const msg = `Leave now? Your ${n} of ${targets.length} photos are saved and you can view them, but you can't add more later.`;
-    if (!confirm(msg)) return;
+    const choice = await openChoice({
+      title: 'Leave now?',
+      message: `You've taken ${n} of ${targets.length} photos. If you save them you can view them, but you can't add more later.`,
+      choices: [
+        { key: 'save', label: 'Leave and save', style: 'danger-outline' },
+        { key: 'discard', label: 'Leave and discard', style: 'danger' },
+        { key: 'stay', label: 'Keep going' },
+      ],
+    });
+    if (choice === null || choice === 'stay') return;
+    if (choice === 'discard') {
+      await discardSession();
+      if (router.route?.name === 'capture') router.back();
+      return;
+    }
   }
-  router.back();
+  await askName();
+  if (router.route?.name === 'capture') router.back();
+}
+
+/** Throw away the current capture and start an empty one in its place. */
+async function discardSession() {
+  const sess = session;
+  // Detach first so no more writes land, and leaving finishes an empty session.
+  newSession();
+  await flushWrites();
+  outputs.invalidate(sess.id);
+  await store?.deleteSession(sess.id);
 }
 
 async function begin() {
@@ -544,7 +611,7 @@ document.addEventListener(
   true,
 );
 els.introBack.addEventListener('click', () => router.back());
-els.exit.addEventListener('click', exitCapture);
+els.exit.addEventListener('click', () => void exitCapture());
 
 // ---------- Routing ----------
 function onRoute(route: Route, prev: Route | null) {
