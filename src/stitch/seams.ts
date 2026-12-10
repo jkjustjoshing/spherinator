@@ -359,6 +359,22 @@ function boxBlur(src: Float32Array, W: number, H: number, r: number): Float32Arr
   return out;
 }
 
+export type SeamImageFrame = {
+  image: ImageBitmap;
+  quat: Quat;
+  focalPx: number;
+  gain?: [number, number, number];
+  origin?: Vec3;
+};
+
+/** Downscale decoded frames to the small copies seam finding works on. */
+export function seamFrames(frames: SeamImageFrame[]): SeamFrame[] {
+  return frames.map((f) => {
+    const sp = smallPixels(f.image, 384);
+    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
+  });
+}
+
 /** Plain-data form of a SeamResult (structured-clone / transfer friendly). */
 export interface PackedSeams {
   width: number;
@@ -382,18 +398,15 @@ export function unpackSeams(p: PackedSeams): SeamResult {
 }
 
 /**
- * Compute seams for stitch frames from their (already decoded) images.
- * Downscaling happens here (a quick canvas draw); the graph cuts run in a
- * Web Worker so the UI stays responsive.
+ * Compute seams for stitch frames from their (already decoded) images, with
+ * the graph cuts in a Web Worker. (Already in a worker? Use
+ * computeSeams(seamFrames(frames)) directly.)
  */
 export async function seamsForImages(
-  frames: { image: ImageBitmap; quat: Quat; focalPx: number; gain?: [number, number, number]; origin?: Vec3 }[],
+  frames: SeamImageFrame[],
   opts?: SeamOptions,
 ): Promise<SeamResult> {
-  const small: SeamFrame[] = frames.map((f) => {
-    const sp = smallPixels(f.image, 384);
-    return { ...sp, quat: f.quat, focalPx: f.focalPx * (sp.width / f.image.width), gain: f.gain, origin: f.origin };
-  });
+  const small = seamFrames(frames);
   const worker = new Worker(new URL('./seams.worker.ts', import.meta.url), { type: 'module' });
   try {
     const packed = await new Promise<PackedSeams>((resolve, reject) => {

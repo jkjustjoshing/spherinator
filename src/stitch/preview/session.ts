@@ -1,13 +1,29 @@
-import type { CaptureSession } from '../../capture/session';
+import type { Target } from '../../capture/grid';
 import { videoFocalPx } from '../../capture/camera';
 import type { StitchFrame, StitchOutput } from '../types';
+import type { JobFrame } from '../job';
 import { stitchEquirect } from './webgl';
 import { gainsForImages } from '../gain';
+import { findGaps } from '../gaps';
 
-/** Stitch a capture session's 1024px previews into an equirect. */
-export async function stitchSessionPreview(session: CaptureSession, width = 4096): Promise<StitchOutput> {
+export interface PreviewGap {
+  id: string;
+  yaw: number;
+  pitch: number;
+}
+
+export interface PreviewRender {
+  blob: Blob;
+  width: number;
+  height: number;
+  gaps: PreviewGap[];
+  ms: number;
+}
+
+/** Stitch captured frames' 1024px previews into an equirect (sensor poses). */
+export async function stitchPreviewFrames(captured: JobFrame[], width = 4096): Promise<StitchOutput> {
   const frames: StitchFrame[] = await Promise.all(
-    session.ordered().map(async (f) => {
+    captured.map(async (f) => {
       const image = await createImageBitmap(f.preview);
       return {
         id: f.targetId,
@@ -26,6 +42,13 @@ export async function stitchSessionPreview(session: CaptureSession, width = 4096
   } finally {
     frames.forEach((f) => f.image?.close());
   }
+}
+
+/** Preview stitch → JPEG + coverage gaps (runs inside the stitch worker). */
+export async function renderPreview(captured: JobFrame[], targets: readonly Target[], width = 4096): Promise<PreviewRender> {
+  const out = await stitchPreviewFrames(captured, width);
+  const gaps = findGaps(out, targets).map((g) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
+  return { blob: await encodeEquirect(out), width: out.width, height: out.height, gaps, ms: out.ms };
 }
 
 /** Encode stitch RGBA to a JPEG blob. */
