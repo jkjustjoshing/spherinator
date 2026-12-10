@@ -1,4 +1,4 @@
-/** Shared overlay sheets: action menu, rename form, transient notice. */
+/** Shared overlay sheets: action menu, rename/name forms, confirm dialog, transient notice. */
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export interface MenuItem {
@@ -134,6 +134,94 @@ export function openRename(current: string | undefined, defaultName: string): Pr
     const onCancel = () => done(null);
     form.addEventListener('submit', onSubmit);
     cancel.addEventListener('click', onCancel);
+  });
+}
+
+/**
+ * Name a just-finished capture. Resolves with the trimmed name, or null to
+ * skip (the capture then goes by its place name). `place` fills in the
+ * placeholder once the reverse-geocode lands.
+ */
+export function openNamePrompt(place: Promise<string | undefined>): Promise<string | null> {
+  const sheet = $('name-sheet');
+  const form = $<HTMLFormElement>('name-form');
+  const input = $<HTMLInputElement>('name-input');
+  const skip = $('name-skip');
+  const hint = $('name-hint');
+  input.value = '';
+  input.placeholder = 'Name this sphere';
+  hint.textContent = 'Or skip to name it after where you took it.';
+  let open = true;
+  void place.then((label) => {
+    if (!open || !label) return;
+    input.placeholder = label;
+    hint.textContent = `Or skip to call it “${label}”.`;
+  });
+  sheet.classList.add('show');
+  input.focus();
+  return new Promise((resolve) => {
+    const done = (v: string | null) => {
+      open = false;
+      form.removeEventListener('submit', onSubmit);
+      skip.removeEventListener('click', onSkip);
+      sheet.classList.remove('show');
+      input.blur();
+      resolve(v);
+    };
+    const onSubmit = (e: SubmitEvent) => {
+      e.preventDefault();
+      done(input.value.trim() || null);
+    };
+    const onSkip = () => done(null);
+    form.addEventListener('submit', onSubmit);
+    skip.addEventListener('click', onSkip);
+  });
+}
+
+export interface ConfirmOptions {
+  title: string;
+  message?: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  /** Style the confirm button as destructive. */
+  danger?: boolean;
+}
+
+/** In-app replacement for window.confirm() with large, easy-to-hit buttons. */
+export function openConfirm(opts: ConfirmOptions): Promise<boolean> {
+  const sheet = $('confirm-sheet');
+  const ok = $('confirm-ok');
+  const cancel = $('confirm-cancel');
+  $('confirm-title').textContent = opts.title;
+  const msg = $('confirm-message');
+  msg.textContent = opts.message ?? '';
+  msg.hidden = !opts.message;
+  ok.textContent = opts.confirmLabel;
+  ok.classList.toggle('danger', !!opts.danger);
+  cancel.textContent = opts.cancelLabel ?? 'Cancel';
+  sheet.classList.add('show');
+  cancel.focus();
+  return new Promise((resolve) => {
+    const done = (v: boolean) => {
+      ok.removeEventListener('click', onOk);
+      cancel.removeEventListener('click', onCancel);
+      sheet.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      sheet.classList.remove('show');
+      resolve(v);
+    };
+    const onOk = () => done(true);
+    const onCancel = () => done(false);
+    const onBackdrop = (e: MouseEvent) => {
+      if (e.target === sheet) done(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') done(false);
+    };
+    ok.addEventListener('click', onOk);
+    cancel.addEventListener('click', onCancel);
+    sheet.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
   });
 }
 

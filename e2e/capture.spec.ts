@@ -80,6 +80,10 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
     await expect(page.locator('#count-chip')).toHaveText(`${n} / ${targets.length}`, { timeout: 5000 });
   }
 
+  // Finished: asked for a name first; Skip keeps the place name.
+  await expect(page.locator('#name-sheet')).toBeVisible();
+  await expect(page.locator('#name-hint')).toContainText('Mission District, San Francisco', { timeout: 10_000 });
+  await page.click('#name-skip');
   await expect(page.locator('#done-banner')).toBeVisible();
   // Done → View sphere replaces the capture route, so Back lands on the list.
   await page.click('#done-view-btn');
@@ -227,13 +231,19 @@ test('captures list on the home screen: view, rename, export, delete', async ({ 
 test('capture exit asks before leaving a partial capture; deep link to a missing capture goes home', async ({ page }) => {
   await startCapture(page);
   await captureYaws(page, [0]);
-  page.once('dialog', (d) => void d.dismiss());
   await page.click('#capture-exit');
+  await expect(page.locator('#confirm-sheet')).toBeVisible();
+  await page.click('#confirm-cancel');
+  await expect(page.locator('#confirm-sheet')).toBeHidden();
   await expect(page).toHaveURL(/#\/capture$/);
-  page.once('dialog', (d) => void d.accept());
   await page.click('#capture-exit');
+  await page.click('#confirm-ok');
+  // Then the name prompt; a typed name is saved before landing on the list.
+  await page.fill('#name-input', 'Kitchen');
+  await page.press('#name-input', 'Enter');
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.locator('#session-list li')).toHaveCount(1);
+  await expect(page.locator('#session-list li')).toContainText('Kitchen');
 
   await page.goto('/#/s/does-not-exist');
   await expect(page).toHaveURL(/#\/$/);
@@ -299,13 +309,11 @@ test('share from the list refines first, then offers the file', async ({ page })
   page.on('pageerror', (e) => errors.push(e.message));
   await startCapture(page);
   await captureYaws(page, [0, 30]);
-  page.once('dialog', (d) => void d.accept());
   await page.click('#capture-exit');
+  await page.click('#confirm-ok');
+  await page.fill('#name-input', 'Two frames');
+  await page.click('#name-form button[type=submit]');
   await expect(page.locator('#session-list li')).toHaveCount(1);
-
-  await rowMenu(page, 'rename');
-  await page.fill('#rename-input', 'Two frames');
-  await page.press('#rename-input', 'Enter');
   // Leaving the camera already started full quality; Share waits for it.
   await expect(page.locator('#session-list li .progress')).toBeVisible();
   await rowMenu(page, 'share-sphere');
@@ -329,8 +337,9 @@ test('deleting a capture stops its full-quality job', async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   await startCapture(page);
   await captureYaws(page, [0, 30]);
-  page.once('dialog', (d) => void d.accept());
   await page.click('#capture-exit');
+  await page.click('#confirm-ok');
+  await page.click('#name-skip');
   await expect(page.locator('#session-list li .progress')).toBeVisible();
   page.once('dialog', (d) => {
     expect(d.message()).toContain('will stop');

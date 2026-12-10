@@ -193,6 +193,27 @@
       </form>
     </div>
 
+    <div id="name-sheet" class="sheet">
+      <form id="name-form" class="sheet-card">
+        <h2>Name your sphere</h2>
+        <input id="name-input" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" />
+        <p id="name-hint"></p>
+        <button type="submit" class="primary">Save</button>
+        <button id="name-skip" type="button">Skip</button>
+      </form>
+    </div>
+
+    <div id="confirm-sheet" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+      <div class="sheet-card confirm-card">
+        <h2 id="confirm-title"></h2>
+        <p id="confirm-message"></p>
+        <div class="confirm-actions">
+          <button id="confirm-cancel" type="button">Cancel</button>
+          <button id="confirm-ok" type="button" class="primary">OK</button>
+        </div>
+      </div>
+    </div>
+
     <div id="notice" role="status" hidden></div>
 
     <div id="rotate-warning">Rotate to portrait</div>
