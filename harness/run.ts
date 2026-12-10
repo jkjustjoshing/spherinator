@@ -8,6 +8,7 @@
  *
  * Options: --width 4096  --resolution preview|full  --blender feather|average|nearest  --stitcher preview|refined
  *          --true-focal (synthetic: use true focal length)
+ *          --refine '{"match":{"gatePx":200}}' (RefineOptions override)  --tag name (experiment suffix)
  *
  * Writes out/<fixture>/{stitch.jpg, seams.png, crop-N.jpg, zenith.jpg, nadir.jpg, metrics.json}
  * and compares against harness/baselines/<fixture>.json.
@@ -94,6 +95,7 @@ async function main() {
     flags.resolution === 'full' ? 'full' : '',
     flags.gain ? 'gain' : '',
     flags.width && Number(flags.width) !== 4096 ? `w${flags.width}` : '',
+    typeof flags.tag === 'string' ? flags.tag : '',
   ]
     .filter(Boolean)
     .join('-');
@@ -122,6 +124,7 @@ async function main() {
         stitcher: (flags.stitcher as RunOptions['stitcher']) ?? 'preview',
         bandHeight: flags.band ? Number(flags.band) : undefined,
         gain: Boolean(flags.gain),
+        refine: typeof flags.refine === 'string' ? JSON.parse(flags.refine) : undefined,
       };
       const r = await page.evaluate((o) => window.harness.run(o), opts);
       const outDir = join('out', variant ? `${name}--${variant}` : name);

@@ -24,6 +24,7 @@ export const CAPTURE = {
 /**
  * iPhone 16 main camera, 26mm-equivalent on a 4:3 sensor: FOV across the
  * LONG side of the frame. Short-side FOV is derived from the actual stream
- * aspect. First fixture will measure the real (stabilization-cropped) value.
+ * aspect. Nominal 26mm is 67.3°; bundle adjustment on the first real fixture
+ * (indoor-1, 2026-12-10) measured focal ×1.067 → ~63.9° (stabilization crop).
  */
-export const CAMERA_LONG_SIDE_FOV_DEG = 67.3;
+export const CAMERA_LONG_SIDE_FOV_DEG = 63.9;

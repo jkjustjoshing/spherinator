@@ -9,6 +9,7 @@ import { gainsForImages } from '../src/stitch/gain';
 import type { Blender, StitchOutput } from '../src/stitch/types';
 import { type Quat, qfromDeviceOrientation } from '../src/math/quat';
 import { refineInWorker } from '../src/stitch/refine/client';
+import type { RefineOptions } from '../src/stitch/refine/refine';
 import { renderView } from './synth/render';
 import type { Image } from './synth/scene';
 
@@ -22,6 +23,7 @@ export interface RunOptions {
   stitcher: 'preview' | 'refined';
   bandHeight?: number;
   gain: boolean;
+  refine?: RefineOptions;
 }
 
 function pct(xs: number[], q: number): number {
@@ -132,7 +134,7 @@ async function run(o: RunOptions) {
       o.resolution === 'preview'
         ? frames
         : await loadFrames(fx, { resolution: 'preview', pose: o.pose });
-    const r = await refineInWorker(previews.map((f) => ({ id: f.id, image: f.image!, quat: f.quat, focalPx: f.focalPx })));
+    const r = await refineInWorker(previews.map((f) => ({ id: f.id, image: f.image!, quat: f.quat, focalPx: f.focalPx })), o.refine);
     refinedQuats = r.quats;
     refinedFocalScale = r.focalPx / previews[0]!.focalPx;
     frames.forEach((f, k) => {

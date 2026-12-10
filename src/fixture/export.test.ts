@@ -40,7 +40,7 @@ describe('buildFixtureZip', () => {
     expect(meta.schemaVersion).toBe(SCHEMA_VERSION);
     expect(meta.appVersion).toMatch(/\d+\.\d+\.\d+/);
     expect(meta.frameCount).toBe(3);
-    expect(meta.camera.fovDeg.v).toBeCloseTo(67.3, 1);
+    expect(meta.camera.fovDeg.v).toBeCloseTo(63.9, 1);
     expect(meta.camera.fovDeg.h).toBeLessThan(meta.camera.fovDeg.v);
     expect(poses.frames.map((f) => f.targetId)).toEqual(targets.slice(0, 3).map((t) => t.id));
     expect([...files[poses.frames[0]!.file]!]).toEqual([1, 2, 3]);
