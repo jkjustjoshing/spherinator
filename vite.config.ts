@@ -26,8 +26,8 @@ export default defineConfig({
         description: 'Capture and stitch photo spheres on your phone.',
         display: 'standalone',
         orientation: 'portrait',
-        background_color: '#0e1117',
-        theme_color: '#0e1117',
+        background_color: '#e9f1ec',
+        theme_color: '#e9f1ec',
         icons: [
           { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
           { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },

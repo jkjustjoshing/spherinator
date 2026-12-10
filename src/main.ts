@@ -157,12 +157,54 @@ function onOrientation(e: DeviceOrientationEvent) {
   tracker.update({ alpha: e.alpha, beta: e.beta, gamma: e.gamma }, performance.now());
 }
 
+const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
+/** iOS can't report motion permission, only ask; remember a past grant so we can re-ask silently. */
+const MOTION_GRANTED_KEY = 'spherinator.motionGranted';
+
 async function requestMotionPermission(): Promise<void> {
-  const DOE = DeviceOrientationEvent as unknown as { requestPermission?: () => Promise<string> };
   if (typeof DOE.requestPermission === 'function') {
     const res = await DOE.requestPermission();
     if (res !== 'granted') throw new Error('Motion sensor access denied. Capture needs it to place targets.');
+    try {
+      localStorage.setItem(MOTION_GRANTED_KEY, '1');
+    } catch {
+      /* storage unavailable: the intro just shows next time */
+    }
   }
+}
+
+/**
+ * True when capture can start without the intro: camera granted, location
+ * already decided (it's optional), and motion granted. Must be called while
+ * the tap that opened capture still counts as a user gesture: iOS only
+ * answers DeviceOrientationEvent.requestPermission() inside one (without a
+ * prompt once granted).
+ */
+async function permissionsReady(): Promise<boolean> {
+  let motion: Promise<boolean> = Promise.resolve(true);
+  if (typeof DOE.requestPermission === 'function') {
+    let remembered = false;
+    try {
+      remembered = localStorage.getItem(MOTION_GRANTED_KEY) === '1';
+    } catch {
+      remembered = false;
+    }
+    if (!remembered) return false;
+    // Call synchronously, before any await, to stay inside the tap.
+    motion = DOE.requestPermission().then(
+      (r) => r === 'granted',
+      () => false,
+    );
+  }
+  const state = async (name: string): Promise<PermissionState> => {
+    try {
+      return (await navigator.permissions.query({ name: name as PermissionName })).state;
+    } catch {
+      return 'prompt'; // not queryable here: ask via the intro
+    }
+  };
+  const [cam, loc, mot] = await Promise.all([state('camera'), state('geolocation'), motion]);
+  return mot && cam === 'granted' && loc !== 'prompt';
 }
 
 // ---------- Render loop ----------
@@ -192,7 +234,10 @@ function render(pose: PoseSample, a: Assessment) {
       continue;
     }
     el.style.display = '';
-    el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
+    // `translate`, not `transform`: CSS applies `transform` after `scale`, so
+    // the capture pop (scale) would also scale the position and fling the
+    // marker across the screen.
+    el.style.translate = `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`;
     const done = session.frames.has(t.id);
     el.classList.toggle('done', done);
     el.classList.toggle('guided', !done && a.guided?.id === t.id);
@@ -420,6 +465,15 @@ async function enterCapture() {
   els.startErr.textContent = '';
   document.body.classList.remove('capture-armed');
   updateCounts();
+  // Permissions already granted: skip the intro and go straight to the camera.
+  // (Hide the intro while checking so it doesn't flash.)
+  document.body.classList.add('capture-checking');
+  const ready = await permissionsReady();
+  document.body.classList.remove('capture-checking');
+  if (ready && router.route?.name === 'capture') {
+    void begin();
+    return;
+  }
   // Tips start open; collapse once there's at least one capture.
   els.tips.open = true;
   if (store && (await store.listSessions()).length > 0) els.tips.open = false;
@@ -480,6 +534,15 @@ async function begin() {
 }
 
 els.startBtn.addEventListener('click', () => void begin());
+// The shutter sound must be unlocked inside a tap; capture may now start
+// without the Start tap, so also unlock on the taps that open capture.
+document.addEventListener(
+  'click',
+  (e) => {
+    if ((e.target as Element | null)?.closest?.('#capture-fab, #restart-btn')) feedback.unlock();
+  },
+  true,
+);
 els.introBack.addEventListener('click', () => router.back());
 els.exit.addEventListener('click', exitCapture);
 

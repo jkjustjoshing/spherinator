@@ -1,9 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#070a0f"/>
-  <g fill="none" stroke="#4ce0d2" stroke-width="18" stroke-linecap="round">
-    <circle cx="256" cy="256" r="160"/>
-    <ellipse cx="256" cy="256" rx="160" ry="56"/>
-    <ellipse cx="256" cy="256" rx="64" ry="160"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f4faf6"/>
+      <stop offset="1" stop-color="#d6e8dd"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g transform="translate(256 256) scale(1) translate(-256 -256)">
+    <g fill="none" stroke="#0e8a63" stroke-width="20" stroke-linecap="round">
+      <circle cx="256" cy="256" r="156"/>
+      <ellipse cx="256" cy="256" rx="156" ry="54"/>
+      <ellipse cx="256" cy="256" rx="62" ry="156"/>
+    </g>
+    <circle cx="366" cy="146" r="40" fill="#2b8fe0" stroke="#ffffff" stroke-width="14"/>
   </g>
-  <circle cx="256" cy="256" r="22" fill="#ffb238"/>
 </svg>

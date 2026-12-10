@@ -36,12 +36,17 @@ test.beforeEach(async ({ context }) => {
   );
 });
 
-/** From the list: Capture → Start, then establish yaw zero. */
+/**
+ * From the list: Capture, then establish yaw zero. The test config grants
+ * camera, motion and location, and we mark motion as granted before (as iOS
+ * would have remembered), so capture skips the intro.
+ */
 async function startCapture(page: Page) {
+  await page.addInitScript(() => localStorage.setItem('spherinator.motionGranted', '1'));
   await page.goto('/');
   await page.click('#capture-fab');
   await expect(page).toHaveURL(/#\/capture$/);
-  await page.click('#start-btn');
+  await expect(page.locator('body')).toHaveClass(/capture-armed/);
   await expect(page.locator('#capture-intro')).toBeHidden();
   // First event establishes yaw zero.
   await holdPose(page, 0, 0, 100);
@@ -304,7 +309,12 @@ test('share from the list refines first, then offers the file', async ({ page })
   // Leaving the camera already started full quality; Share waits for it.
   await expect(page.locator('#session-list li .progress')).toBeVisible();
   await rowMenu(page, 'share-sphere');
-  await expect(page.locator('#share-status')).toContainText('full-quality sphere first', { timeout: 10_000 });
+  // Either still finishing full quality (Share waits for it), or it already
+  // finished: two frames refine in a few seconds, and the menu animations
+  // take part of that.
+  await expect(page.locator('#share-status')).toContainText(/full-quality sphere first|Ready to share/, {
+    timeout: 10_000,
+  });
   await expect(page.locator('#share-download-btn')).toBeVisible({ timeout: 240_000 });
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#share-download-btn')]);
   expect(download.suggestedFilename()).toMatch(/^two-frames-\d{8}-\d{4}\.jpg$/);
@@ -330,4 +340,17 @@ test('deleting a capture stops its full-quality job', async ({ page }) => {
   await expect(page.locator('#session-list li')).toHaveCount(0);
   await expect(page.locator('#list-empty')).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test.describe('without permissions granted', () => {
+  // Motion sensors allowed, but camera and location not yet decided.
+  test.use({ permissions: ['accelerometer', 'gyroscope', 'magnetometer'] });
+  test('shows the intro, and Start begins capture', async ({ page }) => {
+    await page.goto('/');
+    await page.click('#capture-fab');
+    await expect(page.locator('#capture-intro')).toBeVisible();
+    await page.click('#start-btn');
+    await expect(page.locator('body')).toHaveClass(/capture-armed/);
+    await expect(page.locator('#capture-intro')).toBeHidden();
+  });
 });

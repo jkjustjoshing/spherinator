@@ -1,17 +1,30 @@
+/*
+ * "Meadow + Sky", light only: photos are taken in good light, so there is no
+ * dark theme. Green = actions and done; sky blue = highlights (previews,
+ * coverage gaps, the next photo to take).
+ */
 :root {
-  --bg: #0e1117;
-  --surface: #181c25;
-  --surface-2: #222835;
-  --line: rgba(255, 255, 255, 0.09);
-  --panel: rgba(18, 22, 30, 0.78);
-  --accent: #5cc8ff;
-  --accent-ink: #062033;
-  --accent-soft: rgba(92, 200, 255, 0.16);
-  --warm: #ffbe5c;
-  --warm-soft: rgba(255, 190, 92, 0.16);
-  --danger: #ff7a7a;
-  --text: #f4f6fa;
-  --text-dim: #9aa4b5;
+  color-scheme: light;
+  --bg: #e9f1ec;
+  --surface: #fafcfb;
+  --surface-2: #e1ebe5;
+  --line: rgba(20, 60, 40, 0.1);
+  /* Floating controls over the camera / panorama. */
+  --panel: rgba(255, 255, 255, 0.9);
+  --accent: #0e8a63;
+  --accent-ink: #ffffff;
+  --accent-text: #0b7553;
+  --accent-soft: rgba(14, 138, 99, 0.12);
+  --accent-glow: rgba(14, 138, 99, 0.5);
+  --warm: #2b8fe0;
+  --warm-text: #1d6db0;
+  --warm-soft: rgba(43, 143, 224, 0.18);
+  --warm-glow: rgba(43, 143, 224, 0.55);
+  --danger: #c8372d;
+  --text: #13261d;
+  --text-dim: #557064;
+  --shadow: rgba(20, 45, 32, 0.18);
+  --scrim: rgba(19, 38, 29, 0.38);
   --radius: 16px;
   --font: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, system-ui, sans-serif;
   --tap: 44px;
@@ -104,11 +117,11 @@ button:disabled {
   white-space: nowrap;
 }
 .chip.preview {
-  color: var(--warm);
+  color: var(--warm-text);
   background: var(--warm-soft);
 }
 .chip.full {
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-soft);
 }
 .progress-bar {
@@ -145,6 +158,10 @@ body[data-route='capture'] #list-screen {
 }
 body[data-route='capture']:not(.capture-armed) #capture-intro {
   display: flex;
+}
+/* Checking permissions to decide whether to skip the intro: don't flash it. */
+body.capture-checking[data-route='capture']:not(.capture-armed) #capture-intro {
+  display: none;
 }
 body:not([data-route='capture']) #capture-exit {
   display: none;
@@ -185,7 +202,7 @@ body:not([data-route='capture']) #capture-exit {
   border-radius: 50%;
   background:
     radial-gradient(circle at 35% 35%, rgba(255, 255, 255, 0.5), transparent 40%),
-    linear-gradient(135deg, var(--accent), #7b8cff);
+    linear-gradient(135deg, var(--accent), var(--warm));
   opacity: 0.85;
 }
 #session-list {
@@ -201,12 +218,13 @@ body:not([data-route='capture']) #capture-exit {
   display: grid;
   grid-template-columns: 1fr auto;
   background: var(--surface);
+  box-shadow: 0 1px 2px var(--shadow), 0 0 0 1px var(--line);
   border-radius: var(--radius);
   overflow: hidden;
   border: 1.5px solid transparent;
 }
 #session-list li[data-quality='preview'] {
-  border: 1.5px dashed rgba(255, 190, 92, 0.35);
+  border: 1.5px dashed var(--warm-glow);
 }
 #session-list .row-main {
   min-width: 0;
@@ -221,7 +239,7 @@ body:not([data-route='capture']) #capture-exit {
   font-size: 15px;
 }
 #session-list .row-main:active {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--accent-soft);
 }
 #session-list .thumb {
   position: relative;
@@ -229,7 +247,7 @@ body:not([data-route='capture']) #capture-exit {
   width: 104px;
   height: 70px;
   border-radius: 10px;
-  background: linear-gradient(135deg, #1d2430, #2a3242);
+  background: linear-gradient(135deg, #dfe9e2, #cddbd2);
   overflow: hidden;
 }
 #session-list .thumb img {
@@ -271,7 +289,7 @@ body:not([data-route='capture']) #capture-exit {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 12px;
   font-weight: 500;
   padding-top: 2px;
@@ -319,7 +337,7 @@ body:not([data-route='capture']) #capture-exit {
   border: none;
   border-radius: 999px;
   padding: 0 30px;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--accent-glow);
 }
 #capture-fab .dot {
   width: 14px;
@@ -360,6 +378,7 @@ body:not([data-route='capture']) #capture-exit {
 }
 #tips {
   background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
   border-radius: var(--radius);
   padding: 14px 16px;
 }
@@ -395,7 +414,7 @@ body:not([data-route='capture']) #capture-exit {
 }
 #start-err {
   font-size: 14px;
-  color: var(--warm);
+  color: var(--danger);
   text-align: center;
 }
 
@@ -435,7 +454,7 @@ body:not([data-route='capture']) #capture-exit {
   display: flex;
   align-items: center;
   justify-content: center;
-  will-change: transform;
+  will-change: translate, scale;
   transition:
     border-color 0.15s ease,
     background 0.15s ease;
@@ -448,8 +467,8 @@ body:not([data-route='capture']) #capture-exit {
   background: rgba(255, 255, 255, 0.6);
 }
 .marker.done {
-  border-color: rgba(92, 200, 255, 0.6);
-  background: rgba(92, 200, 255, 0.18);
+  border-color: #ffffff;
+  background: var(--accent);
   pointer-events: auto;
 }
 .marker.done::after {
@@ -457,20 +476,20 @@ body:not([data-route='capture']) #capture-exit {
   width: auto;
   height: auto;
   background: none;
-  color: var(--accent);
+  color: #ffffff;
   font: 700 20px/1 var(--font);
 }
 .marker.guided {
   border-color: var(--warm);
-  box-shadow: 0 0 22px rgba(255, 190, 92, 0.45);
+  box-shadow: 0 0 22px var(--warm-glow);
 }
 .marker.guided::after {
   background: var(--warm);
 }
 .marker.aligned {
   border-color: var(--accent);
-  background: rgba(92, 200, 255, 0.25);
-  box-shadow: 0 0 26px rgba(92, 200, 255, 0.5);
+  background: var(--accent-soft);
+  box-shadow: 0 0 26px var(--accent-glow);
 }
 .marker.aligned::after {
   background: var(--accent);
@@ -481,7 +500,7 @@ body:not([data-route='capture']) #capture-exit {
 @keyframes pop {
   0% {
     scale: 1.5;
-    background: rgba(92, 200, 255, 0.6);
+    background: var(--accent);
   }
   100% {
     scale: 1;
@@ -562,7 +581,7 @@ body:not([data-route='capture']) #capture-exit {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.5), transparent);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.25), transparent);
   z-index: 5;
 }
 #hud-debug {
@@ -608,7 +627,7 @@ body.debug #progress-track {
   right: 0;
   bottom: 0;
   padding: 14px 16px calc(env(safe-area-inset-bottom) + 18px);
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.6), transparent);
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.3), transparent);
   z-index: 5;
   display: flex;
   flex-direction: column;
@@ -622,6 +641,7 @@ body.debug #progress-track {
   min-height: 22px;
   padding: 6px 14px;
   border-radius: 999px;
+  color: var(--text);
   background: var(--panel);
 }
 #shutter-row {
@@ -635,6 +655,7 @@ body.debug #progress-track {
   justify-self: end;
   font-size: 14px;
   font-weight: 600;
+  color: var(--accent-text);
   background: var(--panel);
   border-radius: 999px;
   padding: 10px 14px;
@@ -694,7 +715,7 @@ body.debug #progress-track {
   align-items: center;
   justify-content: center;
   padding: 24px 16px;
-  background: rgba(5, 7, 10, 0.7);
+  background: var(--scrim);
 }
 .sheet.show {
   display: flex;
@@ -710,7 +731,7 @@ body.debug #progress-track {
   background: var(--surface);
   border-radius: 22px;
   padding: 24px 20px 16px;
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 20px 60px var(--shadow);
 }
 .sheet h2 {
   margin: 0 0 2px;
@@ -740,9 +761,19 @@ body.debug #progress-track {
 #done-banner {
   z-index: 22;
 }
+/*
+ * Action sheet: slides up from the bottom (iOS-style spring) over a fading
+ * scrim; drag the handle down to dismiss. Cancel sits in its own card.
+ * .show = in the DOM, .open = animated in (see screens/sheets.ts).
+ */
 .sheet.menu {
   align-items: flex-end;
-  padding: 16px 12px calc(env(safe-area-inset-bottom) + 12px);
+  padding: 16px 10px calc(env(safe-area-inset-bottom) + 10px);
+  background: transparent;
+  transition: background 0.3s ease;
+}
+.sheet.menu.open {
+  background: var(--scrim);
 }
 .menu-panel {
   width: 100%;
@@ -750,41 +781,98 @@ body.debug #progress-track {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: var(--surface);
-  border-radius: 22px;
-  padding: 16px 12px 12px;
+  transform: translateY(calc(100% + 24px));
+  transition: transform 0.42s cubic-bezier(0.32, 0.72, 0, 1);
+  will-change: transform;
 }
-.menu-panel h2 {
-  font-size: 14px;
+.sheet.menu.open .menu-panel {
+  transform: translateY(var(--drag, 0px));
+}
+.sheet.menu.dragging .menu-panel {
+  transition: none;
+}
+.menu-group {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: 0 10px 40px var(--shadow);
+}
+.menu-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 12px;
+  touch-action: none;
+  cursor: grab;
+}
+.grabber {
+  width: 38px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--line);
+}
+.menu-head h2 {
+  width: 100%;
+  margin: 0;
+  font-size: 13px;
   font-weight: 600;
   color: var(--text-dim);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: center;
-  padding: 0 8px 4px;
 }
 #menu-items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
 }
-.menu-panel button {
+.menu-panel #menu-items button {
   width: 100%;
-  min-height: 52px;
+  min-height: 56px;
+  font-size: 17px;
   font-weight: 500;
+  color: var(--accent-text);
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  transition: background 0.12s ease;
 }
-.menu-panel button.secondary {
+.menu-panel #menu-items button:active {
+  background: var(--accent-soft);
+}
+.menu-panel #menu-items button.secondary {
   color: var(--text-dim);
   font-size: 15px;
 }
-.menu-panel button.danger {
+.menu-panel #menu-items button.danger {
   color: var(--danger);
 }
-#menu-cancel {
-  margin-top: 4px;
-  font-weight: 600;
-  background: transparent;
+.menu-panel #menu-cancel {
+  width: 100%;
+  min-height: 56px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text);
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: 0 10px 40px var(--shadow);
+}
+.menu-panel #menu-cancel:active {
+  background: var(--surface-2);
+}
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel {
+    transform: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+  }
+  .sheet.menu.open .menu-panel {
+    opacity: 1;
+  }
 }
 #rename-input {
   font: 17px var(--font); /* ≥16px: no iOS zoom-on-focus */
@@ -816,10 +904,11 @@ body.debug #progress-track {
   font-size: 14px;
   font-weight: 500;
   text-align: center;
-  background: var(--surface-2);
+  color: var(--text);
+  background: var(--surface);
   border-radius: 999px;
   padding: 10px 18px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 8px 24px var(--shadow);
 }
 
 #rotate-warning {
@@ -850,7 +939,9 @@ body.debug #progress-track {
   gap: 12px;
   align-items: center;
   font-size: 14px;
-  background: var(--surface-2);
+  color: var(--text);
+  background: var(--surface);
+  box-shadow: 0 8px 24px var(--shadow);
   border-radius: 999px;
   padding: 8px 8px 8px 16px;
 }
@@ -890,11 +981,7 @@ body.debug #progress-track {
   font-size: 15px;
   pointer-events: none;
 }
-/*
- * Full-width, opaque top bar. Also keeps iOS from blurring the status-bar
- * strip over the sphere: an opaque fixed bar at the top edge gets a solid
- * edge instead of the translucent blur.
- */
+/* Full-width, opaque top bar above the sphere. */
 #viewer-topbar {
   position: absolute;
   top: 0;
@@ -906,6 +993,7 @@ body.debug #progress-track {
   gap: 8px;
   padding: calc(env(safe-area-inset-top) + 6px) 8px 8px;
   background: var(--bg);
+  border-bottom: 1px solid var(--line);
 }
 #viewer-topbar .icon-btn {
   width: 48px;
@@ -950,6 +1038,7 @@ body.debug #progress-track {
   max-width: 480px;
   margin: 0 auto;
   background: var(--panel);
+  box-shadow: 0 4px 16px var(--shadow);
   -webkit-backdrop-filter: blur(14px);
   backdrop-filter: blur(14px);
   border-radius: var(--radius);
@@ -985,32 +1074,49 @@ body.debug #progress-track {
   min-width: 160px;
   min-height: 52px;
   border-radius: 999px;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 8px 24px var(--accent-glow);
 }
 .gap-marker {
   width: 44px;
   height: 44px;
   border-radius: 50%;
   border: 3px solid var(--warm);
-  background: rgba(255, 190, 92, 0.3);
-  color: var(--warm);
+  background: var(--warm-soft);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
   font: 700 20px/38px var(--font);
   text-align: center;
   cursor: pointer;
 }
 
-/* Photo Sphere Viewer navbar: bigger hit areas, clear of the home indicator. */
-.psv-navbar {
+/*
+ * Photo Sphere Viewer navbar: bigger hit areas, clear of the home indicator.
+ * Scoped under #viewer: PSV's own CSS loads later (lazy) and would win a tie.
+ */
+#viewer .psv-navbar {
   height: 56px;
   padding-bottom: env(safe-area-inset-bottom);
   background: var(--bg);
+  border-top: 1px solid var(--line);
 }
-.psv-navbar .psv-button {
+/* PSV draws white icons for a dark bar; recolor for the light one. */
+#viewer .psv-navbar .psv-button,
+#viewer .psv-navbar .psv-caption {
+  color: var(--text-dim);
+}
+#viewer .psv-navbar .psv-button--active {
+  background: var(--accent-soft);
+}
+#viewer .psv-navbar .psv-zoom-range-line,
+#viewer .psv-navbar .psv-zoom-range-handle {
+  background: var(--text-dim);
+}
+#viewer .psv-navbar .psv-button {
   width: 28px;
   height: 28px;
   padding: 14px;
 }
-.psv-navbar .psv-zoom-range.psv-button {
+#viewer .psv-navbar .psv-zoom-range.psv-button {
   height: 1px;
   padding: 27.5px 0;
 }

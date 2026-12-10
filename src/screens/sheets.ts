@@ -10,6 +10,9 @@ export interface MenuItem {
 }
 
 let menuCleanup: (() => void) | null = null;
+let menuHideTimer: number | undefined;
+/** Must match the .menu-panel transition in styles.css. */
+const MENU_ANIM_MS = 420;
 
 export function closeMenu(): void {
   menuCleanup?.();
@@ -42,12 +45,62 @@ export function openMenu(title: string, items: MenuItem[]): void {
   };
   cancel.addEventListener('click', onCancel);
   sheet.addEventListener('click', onBackdrop);
+  const stopDrag = dragToDismiss(sheet, $('menu-head'));
+
+  // Show, then animate in on the next frame (so the transition runs).
+  clearTimeout(menuHideTimer);
+  sheet.style.removeProperty('--drag');
   sheet.classList.add('show');
+  void sheet.offsetHeight;
+  requestAnimationFrame(() => sheet.classList.add('open'));
+
   menuCleanup = () => {
     cancel.removeEventListener('click', onCancel);
     sheet.removeEventListener('click', onBackdrop);
-    sheet.classList.remove('show');
+    stopDrag();
     menuCleanup = null;
+    // Animate out, then take it out of the layout.
+    sheet.classList.remove('open', 'dragging');
+    sheet.style.removeProperty('--drag');
+    clearTimeout(menuHideTimer);
+    menuHideTimer = window.setTimeout(() => sheet.classList.remove('show'), MENU_ANIM_MS);
+  };
+}
+
+/** Drag the sheet's handle down to dismiss it (like an iOS sheet). */
+function dragToDismiss(sheet: HTMLElement, handle: HTMLElement): () => void {
+  let startY: number | null = null;
+  let startT = 0;
+  const onDown = (e: PointerEvent) => {
+    startY = e.clientY;
+    startT = performance.now();
+    handle.setPointerCapture(e.pointerId);
+    sheet.classList.add('dragging');
+  };
+  const onMove = (e: PointerEvent) => {
+    if (startY === null) return;
+    // Follow the finger down; resist upward drags.
+    const dy = e.clientY - startY;
+    sheet.style.setProperty('--drag', `${dy > 0 ? dy : dy / 6}px`);
+  };
+  const onUp = (e: PointerEvent) => {
+    if (startY === null) return;
+    const dy = e.clientY - startY;
+    const velocity = dy / Math.max(1, performance.now() - startT); // px/ms
+    startY = null;
+    sheet.classList.remove('dragging');
+    if (dy > 90 || (dy > 20 && velocity > 0.5)) closeMenu();
+    else sheet.style.removeProperty('--drag'); // spring back
+  };
+  handle.addEventListener('pointerdown', onDown);
+  handle.addEventListener('pointermove', onMove);
+  handle.addEventListener('pointerup', onUp);
+  handle.addEventListener('pointercancel', onUp);
+  return () => {
+    handle.removeEventListener('pointerdown', onDown);
+    handle.removeEventListener('pointermove', onMove);
+    handle.removeEventListener('pointerup', onUp);
+    handle.removeEventListener('pointercancel', onUp);
   };
 }
 
