@@ -114,3 +114,39 @@ test('preview stitch opens in the viewer with gap markers for missing frames', a
   await expect(page.locator('#viewer-sheet')).toBeHidden();
   expect(errors).toEqual([]);
 });
+
+test('sessions persist across reloads and can be viewed, exported and deleted', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  await expect(page.locator('#sessions')).toBeHidden();
+  await page.click('#start-btn');
+  await holdPose(page, 0, 0, 100);
+  for (const [i, yaw] of [0, 30].entries()) {
+    await holdPose(page, yaw, 0, 700);
+    await expect(page.locator('#count-chip')).toHaveText(`${i + 1} / 30`, { timeout: 5000 });
+  }
+  // Let the async IndexedDB writes land.
+  await page.waitForTimeout(500);
+
+  await page.reload();
+  const row = page.locator('#session-list li');
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('2/30 frames');
+
+  await row.locator('[data-act=view]').click();
+  await expect(page.locator('.psv-container canvas')).toBeVisible({ timeout: 30_000 });
+  await page.click('#viewer-close');
+
+  await row.locator('[data-act=export]').click();
+  await expect(page.locator('#download-btn')).toBeVisible({ timeout: 20_000 });
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#download-btn')]);
+  const zip = unzipSync(new Uint8Array(readFileSync(await download.path())));
+  expect(JSON.parse(strFromU8(zip['poses.json']!)).frames).toHaveLength(2);
+  await page.click('#export-close-btn');
+
+  page.once('dialog', (d) => void d.accept());
+  await row.locator('[data-act=delete]').click();
+  await expect(page.locator('#sessions')).toBeHidden();
+  expect(errors).toEqual([]);
+});

@@ -316,9 +316,69 @@ button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 32px 24px;
+  justify-content: safe center;
+  padding: max(32px, env(safe-area-inset-top)) 24px max(40px, env(safe-area-inset-bottom));
   gap: 20px;
+  overflow-y: auto;
+}
+#sessions {
+  width: 100%;
+  max-width: 360px;
+}
+#sessions h2 {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  font-weight: 500;
+  margin: 8px 0;
+}
+#session-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+#session-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 10px 10px 12px;
+}
+#session-list .meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+#session-list .meta b {
+  font-weight: 500;
+}
+#session-list .meta span {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+#session-list .actions {
+  display: flex;
+  gap: 6px;
+}
+#session-list button {
+  font-size: 11px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+#storage-info {
+  font-size: 10px;
+  color: var(--text-dim);
+  margin: 8px 0 0;
 }
 #start h1 {
   font-size: 22px;
@@ -359,8 +419,6 @@ button {
   text-align: center;
 }
 .version {
-  position: absolute;
-  bottom: max(12px, env(safe-area-inset-bottom));
   font-size: 10px;
   color: var(--text-dim);
 }
@@ -369,7 +427,7 @@ button {
 .sheet {
   position: fixed;
   inset: 0;
-  z-index: 15;
+  z-index: 22;
   display: none;
   align-items: center;
   justify-content: center;
@@ -456,7 +514,7 @@ button {
 #viewer-sheet {
   position: fixed;
   inset: 0;
-  z-index: 18;
+  z-index: 23;
   background: var(--ink);
   display: none;
 }

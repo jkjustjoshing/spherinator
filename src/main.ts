@@ -14,6 +14,10 @@ import { setupPwa } from './pwa';
 import { encodeEquirect, stitchSessionPreview } from './stitch/preview/session';
 import { findGaps } from './stitch/gaps';
 import { type SphereViewer, openSphereViewer } from './viewer/viewer';
+import { type SessionRecord, Store, openDb, requestPersistence } from './storage/db';
+import { SessionPersistence, loadSession } from './storage/persistence';
+import type { ExportContext } from './fixture/export';
+import type { Gap } from './stitch/gaps';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -42,6 +46,9 @@ const els = {
   viewer: $('viewer'),
   viewerStatus: $('viewer-status'),
   viewerClose: $<HTMLButtonElement>('viewer-close'),
+  sessions: $('sessions'),
+  sessionList: $('session-list'),
+  storageInfo: $('storage-info'),
   done: $('done-banner'),
   doneExport: $<HTMLButtonElement>('done-export-btn'),
   doneClose: $<HTMLButtonElement>('done-close-btn'),
@@ -59,8 +66,40 @@ const targets = buildTargets(DEFAULT_GRID);
 const tracker = new PoseTracker();
 const encoder = new FrameEncoder();
 const feedback = new Feedback();
-let session = new CaptureSession(targets);
 let camera: CameraInfo | null = null;
+let store: Store | null = null;
+let session = new CaptureSession(targets);
+let persistence: SessionPersistence | null = null;
+
+function deviceInfo(): SessionRecord['device'] {
+  return {
+    trackSettings: { ...(camera?.settings ?? {}) },
+    userAgent: navigator.userAgent,
+    screen: { width: screen.width, height: screen.height, devicePixelRatio: devicePixelRatio },
+  };
+}
+
+function newSession() {
+  session = new CaptureSession(targets);
+  attachPersistence();
+}
+
+function attachPersistence() {
+  persistence = store
+    ? new SessionPersistence(store, session, {
+        grid: DEFAULT_GRID,
+        device: deviceInfo,
+        yawZeroing: () => tracker.zeroing,
+      })
+    : null;
+}
+
+function persist(op: Promise<void> | undefined) {
+  op?.catch((err: unknown) => {
+    console.error(err);
+    showNotice(`Not saved to storage: ${String(err)}`, 4000);
+  });
+}
 let armed = false;
 let busy = false;
 let lastAssessment: Assessment | null = null;
@@ -87,6 +126,7 @@ function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
   if (confirm('Retake this frame?')) {
     session.remove(t.id);
+    persist(persistence?.removeFrame(t.id));
     doneDismissed = false;
     updateCounts();
   }
@@ -207,7 +247,7 @@ async function capture(target: Target, pose: PoseSample) {
     const bitmap = await grabFrame(els.video);
     feedback.shutter(els.flash);
     const enc = await encoder.encode(bitmap);
-    session.add({
+    const captured = {
       targetId: target.id,
       target: { yaw: target.yaw, pitch: target.pitch },
       quat: pose.q,
@@ -220,7 +260,9 @@ async function capture(target: Target, pose: PoseSample) {
       height: enc.height,
       full: enc.full,
       preview: enc.preview,
-    });
+    };
+    session.add(captured);
+    persist(persistence?.addFrame(captured));
     const el = markerEls.get(target.id)!;
     el.classList.remove('just-captured');
     void el.offsetWidth;
@@ -259,21 +301,20 @@ function updateCounts() {
 // ---------- Export ----------
 let exportFile: File | null = null;
 
-async function openExport() {
+function liveExportContext(): ExportContext {
+  const d = deviceInfo();
+  return { grid: DEFAULT_GRID, trackSettings: d.trackSettings, yawZeroing: tracker.zeroing, userAgent: d.userAgent, screen: d.screen };
+}
+
+async function openExport(sess: CaptureSession = session, ctx: ExportContext = liveExportContext()) {
   els.done.classList.remove('show');
   els.exportSheet.classList.add('show');
   els.shareBtn.hidden = true;
   els.downloadBtn.hidden = true;
-  els.exportStatus.textContent = `Packaging ${session.frames.size} frames…`;
+  els.exportStatus.textContent = `Packaging ${sess.frames.size} frames…`;
   try {
-    const zip = await buildFixtureZip(session, {
-      grid: DEFAULT_GRID,
-      trackSettings: camera?.settings ?? {},
-      yawZeroing: tracker.zeroing,
-      userAgent: navigator.userAgent,
-      screen: { width: screen.width, height: screen.height, devicePixelRatio: devicePixelRatio },
-    });
-    exportFile = new File([zip as Uint8Array<ArrayBuffer>], `${fixtureName(session.createdAt)}.zip`, {
+    const zip = await buildFixtureZip(sess, ctx);
+    exportFile = new File([zip as Uint8Array<ArrayBuffer>], `${fixtureName(sess.createdAt)}.zip`, {
       type: 'application/zip',
     });
     const mb = (exportFile.size / 1e6).toFixed(1);
@@ -312,7 +353,7 @@ els.doneClose.addEventListener('click', () => {
 });
 els.restart.addEventListener('click', () => {
   if (session.frames.size && !confirm('Discard this capture and start over?')) return;
-  session = new CaptureSession(targets);
+  newSession();
   tracker.reset();
   doneDismissed = false;
   exportFile = null;
@@ -325,34 +366,66 @@ let sphereViewer: SphereViewer | null = null;
 let panoUrl: string | null = null;
 let viewing = false;
 
-async function openViewer() {
-  if (viewing || session.frames.size === 0) return;
+interface StoredGap {
+  id: string;
+  yaw: number;
+  pitch: number;
+}
+
+/** Stitch (or reuse the cached stitch of) a session and show it in the viewer. */
+async function openViewer(sess: CaptureSession = session, live = true) {
+  if (viewing || sess.frames.size === 0) return;
   viewing = true;
   els.done.classList.remove('show');
   els.viewerSheet.classList.add('show');
   els.viewerStatus.textContent = 'Stitching preview…';
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   try {
-    const out = await stitchSessionPreview(session);
-    const gaps = findGaps(out, targets);
-    const blob = await encodeEquirect(out);
+    let blob: Blob;
+    let gaps: StoredGap[];
+    const cached = await store?.getOutput(sess.id, 'preview');
+    if (cached) {
+      blob = cached.blob;
+      gaps = (cached.metrics.gaps as StoredGap[] | undefined) ?? [];
+    } else {
+      const out = await stitchSessionPreview(sess);
+      gaps = findGaps(out, sess.targets).map((g: Gap) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
+      blob = await encodeEquirect(out);
+      if (store && (await store.getSession(sess.id))) {
+        persist(
+          store.putOutput({
+            sessionId: sess.id,
+            kind: 'preview',
+            blob,
+            width: out.width,
+            height: out.height,
+            createdAt: Date.now(),
+            metrics: { gaps, stitchMs: out.ms },
+          }),
+        );
+      }
+    }
     if (!viewing) return;
     panoUrl = URL.createObjectURL(blob);
     els.viewerStatus.textContent = '';
+    const name = (id: string) => {
+      const t = sess.targets.find((x) => x.id === id);
+      return t ? describeTarget(t) : id;
+    };
     sphereViewer = await openSphereViewer(
       els.viewer,
       panoUrl,
       gaps.map((g) => ({
-        id: g.target.id,
+        id: g.id,
         yaw: g.yaw,
         pitch: g.pitch,
-        tooltip: `Gap: tap to retake the ${describeTarget(g.target)} frame`,
+        tooltip: live ? `Gap: tap to retake the ${name(g.id)} frame` : `Gap near the ${name(g.id)} frame`,
       })),
       (id) => {
-        const t = targets.find((x) => x.id === id);
-        if (!t) return;
-        if (session.frames.has(id) && !confirm(`Retake the ${describeTarget(t)} frame?`)) return;
+        if (!live) return;
+        if (session.frames.has(id) && !confirm(`Retake the ${name(id)} frame?`)) return;
         session.remove(id);
+        persist(persistence?.removeFrame(id));
         doneDismissed = false;
         updateCounts();
         closeViewer();
@@ -384,10 +457,89 @@ els.viewBtn.addEventListener('click', () => void openViewer());
 els.doneView.addEventListener('click', () => void openViewer());
 els.viewerClose.addEventListener('click', closeViewer);
 
+// ---------- Saved sessions ----------
+function formatBytes(n: number): string {
+  if (n < 1e6) return `${Math.max(1, Math.round(n / 1e3))} KB`;
+  return `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`;
+}
+
+function formatDate(t: number): string {
+  return new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+async function refreshSessions() {
+  if (!store) return;
+  const list = await store.listSessions();
+  els.sessions.hidden = list.length === 0;
+  els.sessionList.replaceChildren(
+    ...list.map((r) => {
+      const li = document.createElement('li');
+      li.dataset.id = r.id;
+      const total = r.grid.rings.reduce((n, x) => n + x.count, 0);
+      li.innerHTML = `<div class="meta"><b></b><span></span></div>
+        <div class="actions">
+          <button type="button" data-act="view">View</button>
+          <button type="button" data-act="export">Export</button>
+          <button type="button" data-act="delete" aria-label="Delete">✕</button>
+        </div>`;
+      li.querySelector('b')!.textContent = formatDate(r.createdAt);
+      li.querySelector('span')!.textContent = `${r.frameCount}/${total} frames · ${formatBytes(r.bytes)}`;
+      return li;
+    }),
+  );
+  const est = await navigator.storage?.estimate?.().catch(() => undefined);
+  const persisted = await navigator.storage?.persisted?.().catch(() => false);
+  els.storageInfo.textContent = est
+    ? `${formatBytes(est.usage ?? 0)} used${persisted ? ' · persistent' : ' · may be evicted (install to Home Screen)'}`
+    : '';
+}
+
+els.sessionList.addEventListener('click', (e) => {
+  const btn = (e.target as HTMLElement).closest('button');
+  const id = btn?.closest('li')?.dataset.id;
+  if (!btn || !id || !store) return;
+  const s = store;
+  void (async () => {
+    const act = btn.dataset.act;
+    if (act === 'delete') {
+      if (!confirm('Delete this session? This cannot be undone.')) return;
+      await s.deleteSession(id);
+      await refreshSessions();
+      return;
+    }
+    const loaded = await loadSession(s, id);
+    if (!loaded) return;
+    if (act === 'view') await openViewer(loaded.session, false);
+    if (act === 'export') {
+      const r = loaded.record;
+      await openExport(loaded.session, {
+        grid: r.grid,
+        trackSettings: r.device.trackSettings,
+        yawZeroing: r.yawZeroing,
+        userAgent: r.device.userAgent,
+        screen: r.device.screen,
+      });
+    }
+  })();
+});
+
+async function initStorage() {
+  try {
+    store = new Store(await openDb());
+    attachPersistence();
+    // Frames captured before the DB opened.
+    for (const f of session.ordered()) persist(persistence?.addFrame(f));
+    await refreshSessions();
+  } catch (err) {
+    console.error('IndexedDB unavailable', err);
+  }
+}
+
 // ---------- Start ----------
 async function begin() {
   els.startErr.textContent = '';
   feedback.unlock();
+  void requestPersistence();
   try {
     // Motion permission must be requested synchronously-ish within the tap on iOS,
     // so ask before the (slower) camera prompt.
@@ -416,5 +568,6 @@ async function begin() {
 
 els.startBtn.addEventListener('click', () => void begin());
 updateCounts();
+void initStorage();
 requestAnimationFrame(frame);
 setupPwa(() => !armed || session.frames.size === 0);

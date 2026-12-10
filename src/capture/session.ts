@@ -20,13 +20,27 @@ export interface CapturedFrame {
   preview: Blob;
 }
 
-/** In-memory capture session (IndexedDB persistence lands in milestone 3). */
+/** In-memory capture session; persisted by storage/persistence.ts. */
 export class CaptureSession {
-  readonly id = crypto.randomUUID();
-  readonly createdAt = Date.now();
+  readonly id: string;
+  readonly createdAt: number;
   readonly frames = new Map<string, CapturedFrame>();
 
-  constructor(readonly targets: readonly Target[]) {}
+  constructor(
+    readonly targets: readonly Target[],
+    init?: { id: string; createdAt: number; frames?: Iterable<CapturedFrame> },
+  ) {
+    this.id = init?.id ?? crypto.randomUUID();
+    this.createdAt = init?.createdAt ?? Date.now();
+    for (const f of init?.frames ?? []) this.frames.set(f.targetId, f);
+  }
+
+  /** Total bytes of frame blobs. */
+  get bytes(): number {
+    let n = 0;
+    for (const f of this.frames.values()) n += f.full.size + f.preview.size;
+    return n;
+  }
 
   get capturedIds(): ReadonlySet<string> {
     return new Set(this.frames.keys());
