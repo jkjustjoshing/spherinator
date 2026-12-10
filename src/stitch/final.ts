@@ -1,7 +1,8 @@
 /**
  * Refined render of a capture session:
  *   previews → feature matching + bundle adjustment (worker)
- *   → full-res frames, refined poses + focal → banded 8192×4096 stitch
+ *   → exposure gains + seam cutting (from previews)
+ *   → full-res frames, refined poses + focal → banded two-band 8192×4096 stitch
  *   → JPEG + GPano XMP (worker).
  *
  * Runs while the app stays open (iOS suspends backgrounded pages).
@@ -13,6 +14,7 @@ import { encodeJpegInWorker } from '../output/jpeg';
 import { stitchEquirect } from './preview/webgl';
 import { refineInWorker } from './refine/client';
 import { gainsForImages } from './gain';
+import { seamsForImages } from './seams';
 import type { StitchFrame } from './types';
 
 export interface RefinedRender {
@@ -52,6 +54,10 @@ export async function renderRefined(
   const gains = gainsForImages(
     previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale })),
   );
+  // Seam cutting (parallax / motion → one clean seam instead of ghosts).
+  const seams = await seamsForImages(
+    previews.map((p, k) => ({ image: p.image, quat: refined.quats[k]!, focalPx: p.focalPx * focalScale, gain: gains[k] })),
+  );
   previews.forEach((p) => p.image.close());
   const t1 = performance.now();
 
@@ -68,6 +74,7 @@ export async function renderRefined(
   const out = await stitchEquirect(frames, {
     width,
     blender: 'feather',
+    seams,
     stats: false,
     onProgress: (x) => onProgress('stitching', x),
   });
@@ -89,6 +96,9 @@ export async function renderRefined(
       reprojMedianDeg: pct(refined.residualsAfterDeg, 0.5),
       reprojP95Deg: pct(refined.residualsAfterDeg, 0.95),
       matchCount: refined.matchCount,
+      seamDiffInit: seams.stats.seamDiffInit,
+      seamDiff: seams.stats.seamDiff,
+      seamMs: seams.stats.ms,
       pairsMatched: refined.pairs.filter((p) => p.inliers >= 12).length,
       refineMs: t1 - t0,
       stitchMs: t2 - t1,

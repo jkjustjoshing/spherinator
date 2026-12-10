@@ -30,6 +30,11 @@ export interface StitchOptions {
   bandHeight?: number;
   /** Skip the per-pixel stats readback (saves memory for final renders). */
   stats?: boolean;
+  /**
+   * Seam-cut blending: per-frame soft masks over an equirect grid (see
+   * src/stitch/seams.ts), indexed like `frames`. Replaces feather weights.
+   */
+  seams?: { width: number; height: number; mask(k: number): Uint8Array };
   onProgress?: (fraction: number) => void;
 }
 

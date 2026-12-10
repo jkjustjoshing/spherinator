@@ -10,6 +10,7 @@ import type { Blender, StitchOutput } from '../src/stitch/types';
 import { type Quat, qfromDeviceOrientation } from '../src/math/quat';
 import { refineInWorker } from '../src/stitch/refine/client';
 import type { RefineOptions } from '../src/stitch/refine/refine';
+import { type SeamOptions, type SeamResult, seamsForImages } from '../src/stitch/seams';
 import { renderView } from './synth/render';
 import type { Image } from './synth/scene';
 
@@ -24,6 +25,8 @@ export interface RunOptions {
   bandHeight?: number;
   gain: boolean;
   refine?: RefineOptions;
+  seams?: boolean;
+  seamOpts?: SeamOptions;
 }
 
 function pct(xs: number[], q: number): number {
@@ -185,7 +188,32 @@ async function run(o: RunOptions) {
       gainMetrics.gainResidualMax = Math.max(...eff.map((e) => Math.abs(e / mean - 1)));
     }
   }
-  const out = await stitchEquirect(frames, stitchOpts);
+  let seamMetrics: Record<string, number> = {};
+  let seams: SeamResult | undefined;
+  if (o.seams) {
+    status.textContent = `seams ${o.fixture}`;
+    const small =
+      o.resolution === 'preview' ? frames : await loadFrames(fx, { resolution: 'preview', pose: o.pose });
+    seams = await seamsForImages(
+      small.map((f, k) => ({
+        image: f.image!,
+        quat: frames[k]!.quat,
+        focalPx: frames[k]!.focalPx * (f.width / frames[k]!.width),
+        gain: frames[k]!.gain,
+      })),
+      o.seamOpts,
+    );
+    if (small !== frames) small.forEach((f) => f.image?.close());
+    seamMetrics = {
+      seamDiffInit: seams.stats.seamDiffInit,
+      seamDiff: seams.stats.seamDiff,
+      seamMs: seams.stats.ms,
+      seamFillMs: seams.stats.fillMs,
+      seamBuildMs: seams.stats.buildMs,
+      seamFlowMs: seams.stats.flowMs,
+    };
+  }
+  const out = await stitchEquirect(frames, { ...stitchOpts, seams });
   frames.forEach((f) => f.image?.close());
   const metrics = computeMetrics(out);
 
@@ -218,7 +246,7 @@ async function run(o: RunOptions) {
         gainResidualMax: gainMetrics.gainResidualMax,
       }
     : {};
-  return { metrics: { ...metrics, ...seam, ...truth, ...refined, stitchMs: out.ms, loadMs }, images, refinedQuats };
+  return { metrics: { ...metrics, ...seam, ...truth, ...refined, ...seamMetrics, stitchMs: out.ms, loadMs }, images, refinedQuats };
 }
 
 declare global {

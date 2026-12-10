@@ -33,8 +33,12 @@ uniform vec2 outSize;
 uniform float rowOffset;
 uniform vec3 gain;
 uniform int blender;
+uniform sampler2D seamMask;
+uniform int useMask;
+uniform float lowLod;
 layout(location = 0) out vec4 accum;
 layout(location = 1) out vec4 moments;
+layout(location = 2) out vec4 lowAccum;
 const float PI = 3.141592653589793;
 void main() {
   vec2 uv = vec2(gl_FragCoord.x, gl_FragCoord.y + rowOffset) / outSize;
@@ -51,7 +55,18 @@ void main() {
   float w = blender == 0 ? e.x * e.y : 1.0;
   if (blender == 2) w = pow(e.x * e.y, 8.0); // approximates nearest-center
   w = max(w, 1e-4);
-  accum = vec4(col * w, w);
+  if (useMask == 1) {
+    // Two-band blending: low frequencies (exposure, vignetting, haze) are
+    // feather-blended wide; detail is taken from the seam-cut frame only, so
+    // parallax/motion can't ghost. The low band is a high mip level.
+    vec3 low = textureLod(img, p / imgSize, lowLod).rgb * gain;
+    float ws = texture(seamMask, uv).r + 1e-3 * w;
+    accum = vec4((col - low) * ws, ws);
+    lowAccum = vec4(low * w, w);
+  } else {
+    accum = vec4(col * w, w);
+    lowAccum = vec4(0.0);
+  }
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   moments = vec4(1.0, l, l * l, 0.0);
 }
@@ -61,6 +76,8 @@ const RESOLVE_FS = `#version 300 es
 precision highp float;
 uniform sampler2D accumTex;
 uniform sampler2D momentTex;
+uniform sampler2D lowTex;
+uniform int twoBand;
 layout(location = 0) out vec4 color;
 layout(location = 1) out vec4 stats;
 void main() {
@@ -68,7 +85,10 @@ void main() {
   vec4 a = texelFetch(accumTex, ip, 0);
   vec4 m = texelFetch(momentTex, ip, 0);
   if (a.a <= 0.0) { color = vec4(0.0); stats = vec4(0.0); return; }
-  color = vec4(a.rgb / a.a, 1.0);
+  if (twoBand == 1) {
+    vec4 lo = texelFetch(lowTex, ip, 0);
+    color = vec4(clamp(a.rgb / a.a + lo.rgb / max(lo.a, 1e-6), 0.0, 1.0), 1.0);
+  } else color = vec4(a.rgb / a.a, 1.0);
   float n = m.r;
   float sd = 0.0;
   if (n >= 1.5) {
@@ -106,6 +126,9 @@ function target(gl: WebGL2RenderingContext, w: number, h: number, internal: numb
   return t;
 }
 
+/** Scale separating the two bands in seam-cut blending. */
+const LOW_BAND_DEG = 2;
+
 const BLENDERS: Record<Blender, number> = { feather: 0, average: 1, nearest: 2 };
 
 export async function stitchEquirect(frames: readonly StitchFrame[], opts: StitchOptions): Promise<StitchOutput> {
@@ -129,15 +152,17 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
 
   // Render in horizontal bands so GPU memory stays bounded at large output
   // sizes (8192×4096 in one pass would need ~0.5GB of float targets).
-  const bandH = Math.min(H, opts.bandHeight ?? (W * H <= 4096 * 2048 ? H : 1024));
+  const bandH = Math.min(H, opts.bandHeight ?? (W * H <= 4096 * 2048 ? H : opts.seams ? 512 : 1024));
 
   const accumTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
   const momentTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
+  const lowTex = target(gl, W, bandH, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT);
   const accumFb = gl.createFramebuffer();
   gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, accumTex, 0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, momentTex, 0);
-  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, lowTex, 0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
   if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw new Error('accum fbo');
 
   const colorTex = target(gl, W, bandH, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE);
@@ -155,9 +180,13 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
   gl.uniform2f(u('outSize'), W, H);
   gl.uniform1i(u('img'), 0);
   gl.uniform1i(u('blender'), BLENDERS[opts.blender ?? 'feather']);
+  gl.uniform1i(u('seamMask'), 3);
+  gl.uniform1i(u('useMask'), opts.seams ? 1 : 0);
   gl.useProgram(resolve);
   gl.uniform1i(gl.getUniformLocation(resolve, 'accumTex'), 1);
   gl.uniform1i(gl.getUniformLocation(resolve, 'momentTex'), 2);
+  gl.uniform1i(gl.getUniformLocation(resolve, 'lowTex'), 4);
+  gl.uniform1i(gl.getUniformLocation(resolve, 'twoBand'), opts.seams ? 1 : 0);
 
   const tex = gl.createTexture();
   gl.activeTexture(gl.TEXTURE0);
@@ -170,6 +199,16 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
   gl.bindTexture(gl.TEXTURE_2D, accumTex);
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, momentTex);
+  const maskTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE3);
+  gl.bindTexture(gl.TEXTURE_2D, maskTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.activeTexture(gl.TEXTURE4);
+  gl.bindTexture(gl.TEXTURE_2D, lowTex);
 
   // Pitch range each frame can cover (conservative: half-diagonal FOV).
   const ranges = frames.map((f) => {
@@ -213,12 +252,20 @@ export async function stitchEquirect(frames: readonly StitchFrame[], opts: Stitc
         if (!f.image) img.close();
         uploaded = k;
       }
+      if (opts.seams) {
+        gl.activeTexture(gl.TEXTURE3);
+        const sm = opts.seams;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, sm.width, sm.height, 0, gl.RED, gl.UNSIGNED_BYTE, sm.mask(k));
+        gl.activeTexture(gl.TEXTURE0);
+      }
       gl.useProgram(accum);
       gl.bindFramebuffer(gl.FRAMEBUFFER, accumFb);
       // qtoMat3 is row-major; transpose=true converts to GLSL's column-major.
       gl.uniformMatrix3fv(u('worldToCam'), true, qtoMat3(qconj(f.quat)));
       gl.uniform2f(u('imgSize'), f.width, f.height);
       gl.uniform1f(u('focal'), f.focalPx);
+      // Low band ≈ box blur of LOW_BAND_DEG: pick the mip whose texel spans it.
+      gl.uniform1f(u('lowLod'), Math.max(0, Math.log2(f.focalPx * Math.tan(LOW_BAND_DEG * DEG))));
       gl.uniform3fv(u('gain'), f.gain ?? [1, 1, 1]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
