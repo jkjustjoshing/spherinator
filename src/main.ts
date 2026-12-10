@@ -3,7 +3,7 @@ import { APP_VERSION, CAPTURE } from './config';
 import { DEFAULT_GRID, type Target, buildTargets } from './capture/grid';
 import { PoseTracker, type PoseSample } from './capture/pose';
 import { assess, type Assessment } from './capture/assess';
-import { type CameraInfo, displayedCamera, startCamera } from './capture/camera';
+import { type CameraInfo, displayedCamera, grabFrame, startCamera } from './capture/camera';
 import { FrameEncoder } from './capture/encoder';
 import { CaptureSession } from './capture/session';
 import { Feedback } from './capture/feedback';
@@ -195,7 +195,7 @@ async function capture(target: Target, pose: PoseSample) {
   if (busy || !camera) return;
   busy = true;
   try {
-    const bitmap = await createImageBitmap(els.video);
+    const bitmap = await grabFrame(els.video);
     feedback.shutter(els.flash);
     const enc = await encoder.encode(bitmap);
     session.add({

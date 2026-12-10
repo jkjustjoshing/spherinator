@@ -51,3 +51,17 @@ export function displayedCamera(video: HTMLVideoElement): { f: number; cx: numbe
   const scale = Math.max(W / vw, H / vh);
   return { f: videoFocalPx(vw, vh) * scale, cx: W / 2, cy: H / 2 };
 }
+
+/** Grab the current video frame as an ImageBitmap at full stream resolution. */
+export async function grabFrame(video: HTMLVideoElement): Promise<ImageBitmap> {
+  try {
+    return await createImageBitmap(video);
+  } catch {
+    // Older WebKit: createImageBitmap(video) unsupported; go through a canvas.
+    const c = document.createElement('canvas');
+    c.width = video.videoWidth;
+    c.height = video.videoHeight;
+    c.getContext('2d')!.drawImage(video, 0, 0);
+    return createImageBitmap(c);
+  }
+}
