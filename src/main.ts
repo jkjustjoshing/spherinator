@@ -234,7 +234,10 @@ function render(pose: PoseSample, a: Assessment) {
       continue;
     }
     el.style.display = '';
-    el.style.transform = `translate3d(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px, 0)`;
+    // `translate`, not `transform`: CSS applies `transform` after `scale`, so
+    // the capture pop (scale) would also scale the position and fling the
+    // marker across the screen.
+    el.style.translate = `${p.x.toFixed(1)}px ${p.y.toFixed(1)}px`;
     const done = session.frames.has(t.id);
     el.classList.toggle('done', done);
     el.classList.toggle('guided', !done && a.guided?.id === t.id);

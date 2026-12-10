@@ -454,7 +454,7 @@ body:not([data-route='capture']) #capture-exit {
   display: flex;
   align-items: center;
   justify-content: center;
-  will-change: transform;
+  will-change: translate, scale;
   transition:
     border-color 0.15s ease,
     background 0.15s ease;
