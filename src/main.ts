@@ -17,6 +17,7 @@ import type { App } from './app/context';
 import { GeoWatcher } from './app/geo';
 import { Outputs } from './app/outputs';
 import { ensurePlace } from './app/places';
+import { analytics, errorKind, pagePath, photoBucket, secondsBucket, startAnalytics, track } from './app/analytics';
 import { RefineJobs, isAbort } from './app/refine-jobs';
 import { type Route, Router } from './app/router';
 import { closeExport, initExportSheet, openExport } from './screens/export-sheet';
@@ -92,6 +93,7 @@ function deviceInfo(): SessionRecord['device'] {
 function newSession() {
   session = new CaptureSession(targets);
   namePrompted = false;
+  stats = { firstPhotoAt: 0, retakes: 0, completed: false };
   attachPersistence();
 }
 
@@ -123,6 +125,8 @@ let armed = false;
 let busy = false;
 let lastAssessment: Assessment | null = null;
 let doneDismissed = false;
+/** Per-capture numbers for analytics. */
+let stats = { firstPhotoAt: 0, retakes: 0, completed: false };
 /** The name prompt has been shown (or is showing) for the current session. */
 let namePrompted = false;
 let naming = false;
@@ -148,6 +152,8 @@ async function onMarkerTap(t: Target) {
   if (!session.frames.has(t.id) || busy) return;
   if (await openConfirm({ title: 'Retake this frame?', confirmLabel: 'Retake' })) {
     if (!session.frames.has(t.id)) return;
+    stats.retakes++;
+    track('retake', { from: 'marker' });
     session.remove(t.id);
     outputs.invalidate(session.id);
     persist(persistence?.removeFrame(t.id));
@@ -169,7 +175,10 @@ const MOTION_GRANTED_KEY = 'spherinator.motionGranted';
 async function requestMotionPermission(): Promise<void> {
   if (typeof DOE.requestPermission === 'function') {
     const res = await DOE.requestPermission();
-    if (res !== 'granted') throw new Error('Motion sensor access denied. Capture needs it to place targets.');
+    if (res !== 'granted') {
+      track('permission-denied', { kind: 'motion' });
+      throw new Error('Motion sensor access denied. Capture needs it to place targets.');
+    }
     try {
       localStorage.setItem(MOTION_GRANTED_KEY, '1');
     } catch {
@@ -331,6 +340,10 @@ async function capture(target: Target, pose: PoseSample) {
       preview: enc.preview,
     };
     session.add(captured);
+    if (!stats.firstPhotoAt) {
+      stats.firstPhotoAt = Date.now();
+      track('first-photo');
+    }
     outputs.invalidate(session.id);
     persist(persistence?.addFrame(captured));
     const el = markerEls.get(target.id)!;
@@ -340,6 +353,7 @@ async function capture(target: Target, pose: PoseSample) {
     updateCounts();
   } catch (err) {
     showNotice(`Capture failed (${String(err)}). Try again.`, 4000);
+    track('photo-failed', { kind: errorKind(err) });
     console.error(err);
   } finally {
     busy = false;
@@ -366,6 +380,14 @@ function updateCounts() {
   els.exportBtn.disabled = n === 0;
   els.viewBtn.disabled = n === 0;
   if (!session.complete || doneDismissed) return;
+  if (!stats.completed) {
+    stats.completed = true;
+    track('capture-complete', {
+      duration: secondsBucket((Date.now() - stats.firstPhotoAt) / 1000),
+      retakes: stats.retakes,
+      nth: analytics().nextCaptureNumber(),
+    });
+  }
   if (!namePrompted) {
     // Name it first, then offer the next steps.
     void askName().then(() => {
@@ -390,6 +412,7 @@ async function askName(): Promise<void> {
     if (!rec) return;
     const place = (rec.place ? Promise.resolve(rec) : ensurePlace(s, rec)).then((r) => r?.place?.label);
     const name = await openNamePrompt(place);
+    track('name', { named: !!name });
     if (name) await s.updateSession(sess.id, { name, updatedAt: Date.now() });
   } finally {
     naming = false;
@@ -410,6 +433,8 @@ function liveExportContext(): ExportContext {
 }
 
 function retake(targetId: string) {
+  stats.retakes++;
+  track('retake', { from: 'gap' });
   session.remove(targetId);
   persist(persistence?.removeFrame(targetId));
   outputs.invalidate(session.id);
@@ -426,14 +451,19 @@ els.exportBtn.addEventListener('click', () => void openExport(session, liveExpor
 els.doneExport.addEventListener('click', () => void openExport(session, liveExportContext()));
 els.viewBtn.addEventListener('click', openLiveViewer);
 els.doneView.addEventListener('click', () => {
+  track('done-choice', { choice: 'view' });
   if (!store) return openLiveViewer();
   // Finished: hand off to the stored viewer. Replace so Back goes to the list.
   els.done.classList.remove('show');
   const id = session.id;
   void flushWrites().then(() => router.replace({ name: 'viewer', id }));
 });
-els.doneList.addEventListener('click', () => router.back());
+els.doneList.addEventListener('click', () => {
+  track('done-choice', { choice: 'list' });
+  router.back();
+});
 els.doneClose.addEventListener('click', () => {
+  track('done-choice', { choice: 'retake' });
   doneDismissed = true;
   els.done.classList.remove('show');
 });
@@ -448,6 +478,7 @@ els.restart.addEventListener('click', async () => {
     }))
   )
     return;
+  track('done-choice', { choice: 'another' });
   await askName();
   finishSession(session);
   newSession();
@@ -488,6 +519,7 @@ async function initStorage() {
     attachPersistence();
   } catch (err) {
     console.error('IndexedDB unavailable', err);
+    track('storage-unavailable', { kind: errorKind(err) });
     store = null;
   }
 }
@@ -547,6 +579,8 @@ async function exitCapture() {
       ],
     });
     if (choice === null || choice === 'stay') return;
+    track('capture-left', { choice, photos: photoBucket(n), of: targets.length, retakes: stats.retakes });
+    if (choice === 'save') track('capture-saved-partial', { nth: analytics().nextCaptureNumber() });
     if (choice === 'discard') {
       await discardSession();
       if (router.route?.name === 'capture') router.back();
@@ -570,7 +604,8 @@ async function discardSession() {
 async function begin() {
   els.startErr.textContent = '';
   feedback.unlock();
-  void requestPersistence();
+  track('capture-start');
+  void requestPersistence().then((granted) => track('storage-persist', { granted }));
   try {
     // Motion permission must be requested synchronously-ish within the tap on iOS,
     // so ask before the (slower) camera prompt.
@@ -582,6 +617,7 @@ async function begin() {
   try {
     camera = await startCamera(els.video);
   } catch (err) {
+    track('camera-failed', { kind: (err as Error).name || 'Error' });
     els.startErr.textContent = `Camera access failed: ${(err as Error).message}`;
     return;
   }
@@ -592,9 +628,11 @@ async function begin() {
   window.addEventListener('deviceorientation', onOrientation, true);
   document.body.classList.add('capture-armed');
   armed = true;
+  track('capture-ready');
   updateCounts();
   setTimeout(() => {
     if (armed && !tracker.latest) {
+      track('no-motion-data');
       els.status.textContent = 'No motion sensor data. This device may not support capture.';
     }
   }, 2000);
@@ -618,6 +656,7 @@ function onRoute(route: Route, prev: Route | null) {
   closeMenu();
   closeShare();
   document.body.dataset.route = route.name;
+  analytics().pageview(pagePath(location.hash));
   if (prev?.name === 'capture' && route.name !== 'capture') leaveCapture();
   if (prev?.name === 'viewer' || (viewer.isOpen && !viewer.isLive)) viewer.close();
   switch (route.name) {
@@ -652,6 +691,7 @@ if (new URLSearchParams(location.search).has('debug')) {
   els.doneExport.hidden = false;
 }
 
+startAnalytics();
 updateCounts();
 requestAnimationFrame(frame);
 setupPwa(() => !armed || session.frames.size === 0);

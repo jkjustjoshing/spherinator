@@ -14,6 +14,7 @@ import type { GeoFix, SessionRecord } from '../storage/db';
 import { type SphereViewer, openSphereViewer } from '../viewer/viewer';
 import { openSessionMenu, renameSession } from './actions';
 import { openShare, shareInfoFor } from './share-sheet';
+import { track } from '../app/analytics';
 import { notify, openConfirm } from './sheets';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -251,6 +252,7 @@ export class ViewerScreen {
   private refine() {
     const sess = this.sess;
     if (!sess) return;
+    track('refine-requested', { from: 'viewer' });
     this.app.jobs.run(sess).catch((err: unknown) => {
       if (isAbort(err)) return;
       console.error(err);
@@ -262,6 +264,7 @@ export class ViewerScreen {
     const sess = this.sess;
     const m = this.mode;
     if (!sess || !m) return;
+    track('share-open', { from: 'viewer', live: m.kind === 'live' });
     const info = m.kind === 'stored' ? shareInfoFor(sess, m.record) : shareInfoFor(sess, undefined, m.location());
     void openShare(this.app, sess, info);
   }

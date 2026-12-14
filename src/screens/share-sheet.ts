@@ -7,6 +7,7 @@ import type { CaptureSession } from '../capture/session';
 import { injectExif } from '../output/exif';
 import type { GeoFix, SessionRecord } from '../storage/db';
 import type { App } from '../app/context';
+import { track } from '../app/analytics';
 import { fileSlug } from '../app/names';
 import { downloadFile } from './sheets';
 
@@ -101,10 +102,17 @@ export function closeShare(): void {
 export function initShareSheet(): void {
   $('share-go-btn').addEventListener('click', () => {
     if (!file) return;
-    navigator.share({ files: [file], title: file.name }).catch((err: unknown) => {
-      if ((err as Error).name !== 'AbortError') $('share-status').textContent = `Share failed: ${String(err)}`;
-    });
+    navigator.share({ files: [file], title: file.name }).then(
+      () => track('share-sphere', { method: 'share' }),
+      (err: unknown) => {
+        if ((err as Error).name !== 'AbortError') $('share-status').textContent = `Share failed: ${String(err)}`;
+      },
+    );
   });
-  $('share-download-btn').addEventListener('click', () => file && downloadFile(file));
+  $('share-download-btn').addEventListener('click', () => {
+    if (!file) return;
+    track('share-sphere', { method: 'download' });
+    downloadFile(file);
+  });
   $('share-close-btn').addEventListener('click', closeShare);
 }
