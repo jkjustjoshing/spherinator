@@ -24,6 +24,7 @@ function setup(over: Partial<AnalyticsEnv> = {}) {
     referrer: 'https://news.example',
     common: { platform: 'ios', installed: false },
     now: () => t,
+    newId: () => 'device-1',
     ...over,
   };
   const a = new Analytics(env);
@@ -89,6 +90,7 @@ describe('Analytics', () => {
       referrer: '',
       common: {},
       now: () => 0,
+      newId: () => 'unused',
     });
     await again.flush();
     expect(sent).toHaveLength(1);
@@ -110,6 +112,35 @@ describe('Analytics', () => {
     expect(sent).toHaveLength(0);
     expect(storage.m.has('spherinator.analyticsQueue')).toBe(false);
     expect(a.log).toEqual([{ name: 'capture-start', url: '/', data: { platform: 'ios', installed: false, auto: true } }]);
+  });
+
+  it('sends a random device ID that persists across visits', async () => {
+    const first = setup();
+    first.a.track('x');
+    await tick();
+    expect(first.sent[0]!.payload.id).toBe('device-1');
+    let made = 0;
+    const later = new Analytics({
+      enabled: true,
+      send: async () => 'ok',
+      storage: first.storage,
+      hostname: 'h',
+      language: 'en',
+      screen: '1x1',
+      referrer: '',
+      common: {},
+      now: () => 0,
+      newId: () => (made++, 'device-2'),
+    });
+    expect(later['base']().id).toBe('device-1');
+    expect(made).toBe(0);
+  });
+
+  it('sends no ID when storage is unavailable', async () => {
+    const { a, sent } = setup({ storage: null });
+    a.track('x');
+    await tick();
+    expect(sent[0]!.payload.id).toBeUndefined();
   });
 
   it('counts captures on this device', () => {

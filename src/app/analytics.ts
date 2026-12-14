@@ -1,8 +1,9 @@
 /**
- * Privacy-first usage analytics, sent straight to Umami Cloud's API (no
- * third-party script, no cookies). Only event names, counts and coarse
- * buckets are sent: never photos, coordinates, place names or the names
- * people type. Events queue in localStorage while offline and are sent once
+ * Usage analytics, sent straight to Umami Cloud's API (no third-party
+ * script, no cookies). Only event names, counts, coarse buckets and a random
+ * per-device ID are sent: never photos, coordinates, place names or the names
+ * people type. The ID (kept in localStorage) lets Umami recognize a returning
+ * device across visits, instead of its default IP + user-agent hash. Events queue in localStorage while offline and are sent once
  * the device is back online.
  */
 
@@ -10,6 +11,7 @@ const WEBSITE_ID = '2c5b74e4-deb7-44fc-ad3b-095e8bd3b895';
 const ENDPOINT = 'https://cloud.umami.is/api/send';
 const QUEUE_KEY = 'spherinator.analyticsQueue';
 const COUNT_KEY = 'spherinator.captureCount';
+const ID_KEY = 'spherinator.analyticsId';
 const MAX_QUEUE = 200;
 /** Events that waited longer than this carry their original time. */
 const LATE_MS = 60_000;
@@ -28,6 +30,8 @@ export interface Payload {
   name?: string;
   data?: Props;
   timestamp?: number;
+  /** Distinct ID: Umami groups sessions by this instead of IP + user agent. */
+  id?: string;
 }
 
 interface Queued {
@@ -48,6 +52,7 @@ export interface AnalyticsEnv {
   /** Added to every event (platform, installed launch). */
   common: Props;
   now: () => number;
+  newId: () => string;
 }
 
 /** Cap strings and drop anything that isn't a plain value. */
@@ -86,12 +91,14 @@ export class Analytics {
   private flushing = false;
   private url = '/';
   private referrer: string | undefined;
+  private id: string | undefined;
   /** What would have been sent, for tests and dev (only kept when disabled). */
   readonly log: { name?: string; url: string; data?: Props }[] = [];
 
   constructor(private env: AnalyticsEnv) {
     this.queue = this.load();
     this.referrer = env.referrer || undefined;
+    this.id = this.loadId();
   }
 
   pageview(url: string): void {
@@ -135,7 +142,31 @@ export class Analytics {
 
   private base(): Payload {
     const { hostname, language, screen } = this.env;
-    return { website: WEBSITE_ID, hostname, language, screen, url: this.url, title: 'Spherinator' };
+    return {
+      website: WEBSITE_ID,
+      hostname,
+      language,
+      screen,
+      url: this.url,
+      title: 'Spherinator',
+      ...(this.id ? { id: this.id } : {}),
+    };
+  }
+
+  /** This device's random ID, created on first use. None if storage is unavailable (it wouldn't persist). */
+  private loadId(): string | undefined {
+    const s = this.env.storage;
+    if (!s) return undefined;
+    try {
+      let id = s.getItem(ID_KEY);
+      if (!id) {
+        id = this.env.newId();
+        s.setItem(ID_KEY, id);
+      }
+      return id;
+    } catch {
+      return undefined;
+    }
   }
 
   private enqueue(payload: Payload): void {
@@ -193,6 +224,12 @@ function platform(): string {
   return 'other';
 }
 
+/** crypto.randomUUID needs iOS 15.4+; fall back to random bytes. */
+function randomId(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 function safeStorage(): Storage | null {
   try {
     return window.localStorage;
@@ -234,6 +271,7 @@ export function analytics(): Analytics {
         matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true,
     },
     now: () => Date.now(),
+    newId: randomId,
   });
   return instance;
 }
