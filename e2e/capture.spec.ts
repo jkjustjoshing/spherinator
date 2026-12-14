@@ -69,6 +69,10 @@ async function rowMenu(page: Page, act: string) {
 test('captures all 30 targets from simulated orientation and exports a fixture', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
+  const analyticsRequests: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('umami')) analyticsRequests.push(r.url());
+  });
 
   await startCapture(page);
 
@@ -112,6 +116,8 @@ test('captures all 30 targets from simulated orientation and exports a fixture',
   expect(meta.frameCount).toBe(30);
   expect(meta.location).toMatchObject({ lat: 37.7599, lon: -122.4148 });
   expect(meta.place.label).toBe('Mission District, San Francisco');
+  // Local and automated runs never send analytics.
+  expect(analyticsRequests).toEqual([]);
   expect(Date.parse(meta.capturedAt)).toBe(Math.max(...poses.frames.map((f: { capturedAt: string }) => Date.parse(f.capturedAt))));
   expect(poses.frames).toHaveLength(30);
   for (const f of poses.frames) {
@@ -244,6 +250,18 @@ test('capture exit asks before leaving a partial capture; deep link to a missing
   await expect(page).toHaveURL(/#\/$/);
   await expect(page.locator('#session-list li')).toHaveCount(1);
   await expect(page.locator('#session-list li')).toContainText('Kitchen');
+
+  // Analytics: the funnel is recorded, and nothing personal is in it.
+  const events = await page.evaluate(() => (window as unknown as { __analytics: { log: unknown[] } }).__analytics.log);
+  const names = (events as { name?: string }[]).map((e) => e.name).filter(Boolean);
+  expect(names).toEqual(
+    expect.arrayContaining(['capture-start', 'capture-ready', 'first-photo', 'capture-left', 'name']),
+  );
+  expect(events).toContainEqual(
+    expect.objectContaining({ name: 'capture-left', data: expect.objectContaining({ choice: 'save', photos: '1' }) }),
+  );
+  const json = JSON.stringify(events);
+  for (const secret of ['Kitchen', 'Mission', '37.7', '-122.4']) expect(json).not.toContain(secret);
 
   await page.goto('/#/s/does-not-exist');
   await expect(page).toHaveURL(/#\/$/);

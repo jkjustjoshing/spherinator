@@ -1,5 +1,6 @@
 /** Home screen (#/): every stored capture, newest first, plus the Capture button. */
 import type { App } from '../app/context';
+import { track } from '../app/analytics';
 import { APP_URL } from '../config';
 import { canMakeFull, coverageText, displayName, formatBytes, formatDate, qualityOf } from '../app/names';
 import { ensurePlace } from '../app/places';
@@ -190,6 +191,7 @@ async function shareApp(): Promise<void> {
   if (navigator.share && (navigator.canShare?.(data) ?? true)) {
     try {
       await navigator.share(data);
+      track('share-app', { method: 'share' });
       return;
     } catch (err) {
       if ((err as Error).name === 'AbortError') return;
@@ -197,6 +199,7 @@ async function shareApp(): Promise<void> {
   }
   try {
     await navigator.clipboard.writeText(APP_URL);
+    track('share-app', { method: 'copy' });
     notify('Link copied. Paste it to share with friends.');
   } catch {
     notify(`Share this link: ${APP_URL}`, 5000);

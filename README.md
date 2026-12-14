@@ -22,6 +22,12 @@ scripts/build-opencv.sh   # trimmed SIMD OpenCV.js via Docker → vendor/opencv/
 ## Real fixtures
 Capture on the phone → **Export** → unzip into `fixtures/<name>/` (see `fixtures/README.md`), then `pnpm stitch <name> --stitcher refined --gain`.
 
+## Analytics
+
+Usage counts go to Umami Cloud (cookieless) via `src/app/analytics.ts`, which posts straight to its API: no third-party script. Only event names, counts, coarse buckets and a random per-device ID are sent: never photos, coordinates, place names or the names people type. The ID (in localStorage) lets Umami count returning users across visits. Events queue in localStorage while offline. Nothing is sent from dev, `localhost` or automated browsers; there `window.__analytics.log` shows what would have been sent.
+
+Events: `capture-start`, `permission-denied`, `camera-failed`, `capture-ready`, `no-motion-data`, `first-photo`, `photo-failed`, `retake`, `capture-complete`, `capture-left`, `capture-saved-partial`, `name`, `done-choice`, `refine-requested`, `refine-done`, `refine-failed`, `refine-cancelled`, `share-open`, `share-sphere`, `share-app`, `export-raw`, `open-maps`, `rename`, `delete`, `storage-persist`, `storage-unavailable`, `app-installed`, `error`. Each also carries `platform` (ios/android/other) and `installed`.
+
 ## Layout
 - `src/capture` camera, pose, capture gates, session
 - `src/math` quaternions and shared conventions (`orientation.ts`)

@@ -7,6 +7,7 @@ import type { CaptureSession } from '../capture/session';
 import { renderRefinedInWorker } from '../stitch/client';
 import type { Store } from '../storage/db';
 import type { CachedOutput, Outputs } from './outputs';
+import { errorKind, photoBucket, secondsBucket, track } from './analytics';
 
 const PHASE_LABEL = {
   matching: 'Lining up photos',
@@ -92,6 +93,13 @@ export class RefineJobs extends EventTarget {
       lock = null;
     }
     const weight = { matching: [0, 0.25], stitching: [0.25, 0.65], encoding: [0.9, 0.1] } as const;
+    const started = performance.now();
+    const device = {
+      photos: photoBucket(sess.frames.size),
+      cores: navigator.hardwareConcurrency || 0,
+      memory: (navigator as { deviceMemory?: number }).deviceMemory ?? 0,
+    };
+    const duration = () => secondsBucket((performance.now() - started) / 1000);
     try {
       set({ text: 'Starting…', fraction: 0, queued: false });
       const gaps = (await this.outputs.get(sess.id, 'preview'))?.gaps ?? [];
@@ -122,7 +130,12 @@ export class RefineJobs extends EventTarget {
         );
       if (saved) await this.getStore()?.updateSession(sess.id, { status: 'stitched', updatedAt: Date.now() });
       console.info('refined', r.metrics);
+      track('refine-done', { ...device, duration: duration(), saved });
       return { blob: r.blob, gaps };
+    } catch (err) {
+      if (isAbort(err)) track('refine-cancelled', { ...device, duration: duration() });
+      else track('refine-failed', { ...device, duration: duration(), kind: errorKind(err) });
+      throw err;
     } finally {
       void lock?.release().catch(() => undefined);
     }
