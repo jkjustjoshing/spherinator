@@ -44,8 +44,9 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
         // OpenCV.js (~11MB) is only needed for refinement: fetch on first use,
         // then serve cache-first (filename is content-hashed). The share card
-        // is only fetched by social-media crawlers.
-        globIgnores: ['**/opencv-*.js', 'og-image.png'],
+        // is only fetched by social-media crawlers; iOS fetches its launch
+        // screens itself when the app is added to the home screen.
+        globIgnores: ['**/opencv-*.js', 'og-image.png', 'splash/**'],
         runtimeCaching: [
           {
             urlPattern: /\/assets\/opencv-[^/]+\.js$/,
