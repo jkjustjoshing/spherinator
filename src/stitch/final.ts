@@ -7,7 +7,8 @@
  *
  * Runs while the app stays open (iOS suspends backgrounded pages).
  */
-import { videoFocalPx } from '../capture/camera';
+import { fovFromFocal, videoFocalPx } from '../capture/camera';
+import type { Lens } from '../capture/lens';
 import type { Quat } from '../math/quat';
 import { encodeJpeg } from '../output/jpeg-encode';
 import { stitchEquirect } from './preview/webgl';
@@ -22,7 +23,10 @@ export interface RefinedRender {
   width: number;
   height: number;
   quats: Quat[];
+  /** Refined focal relative to the lens's starting value. */
   focalScale: number;
+  /** Refined long-side FOV (deg): the lens calibration sample from this session. */
+  fovDeg: number;
   metrics: Record<string, number>;
 }
 
@@ -35,6 +39,7 @@ function pct(xs: number[], q: number): number {
 
 export async function renderRefined(
   captured: JobFrame[],
+  lens: Lens,
   onProgress: (phase: Phase, fraction: number) => void,
   width = 8192,
 ): Promise<RefinedRender> {
@@ -44,10 +49,11 @@ export async function renderRefined(
   const previews = await Promise.all(
     captured.map(async (f) => {
       const image = await createImageBitmap(f.preview);
-      return { id: f.targetId, image, quat: f.quat, focalPx: videoFocalPx(f.width, f.height) * (image.width / f.width) };
+      const focalPx = videoFocalPx(f.width, f.height, lens.fovDeg) * (image.width / f.width);
+      return { id: f.targetId, image, quat: f.quat, focalPx };
     }),
   );
-  const refined = await refinePoses(previews);
+  const refined = await refinePoses(previews, { priorFocal: lens.priorFocal });
   const focalScale = refined.focalPx / previews[0]!.focalPx;
   const geo = previews.map((p, k) => ({
     image: p.image,
@@ -70,7 +76,7 @@ export async function renderRefined(
     height: f.height,
     quat: refined.quats[k]!,
     origin: refined.origins[k],
-    focalPx: videoFocalPx(f.width, f.height) * focalScale,
+    focalPx: videoFocalPx(f.width, f.height, lens.fovDeg) * focalScale,
     gain: gains[k],
   }));
   const out = await stitchEquirect(frames, {
@@ -95,6 +101,7 @@ export async function renderRefined(
     height: out.height,
     quats: refined.quats,
     focalScale,
+    fovDeg: fovFromFocal(videoFocalPx(1, 1, lens.fovDeg) * focalScale, 1, 1),
     metrics: {
       reprojBeforeMedianDeg: pct(refined.residualsBeforeDeg, 0.5),
       reprojMedianDeg: pct(refined.residualsAfterDeg, 0.5),

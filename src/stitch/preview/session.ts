@@ -1,5 +1,6 @@
 import type { Target } from '../../capture/grid';
 import { videoFocalPx } from '../../capture/camera';
+import { CAMERA_LONG_SIDE_FOV_DEG } from '../../config';
 import type { StitchFrame, StitchOutput } from '../types';
 import type { JobFrame } from '../job';
 import { stitchEquirect } from './webgl';
@@ -21,7 +22,11 @@ export interface PreviewRender {
 }
 
 /** Stitch captured frames' 1024px previews into an equirect (sensor poses). */
-export async function stitchPreviewFrames(captured: JobFrame[], width = 4096): Promise<StitchOutput> {
+export async function stitchPreviewFrames(
+  captured: JobFrame[],
+  fovDeg = CAMERA_LONG_SIDE_FOV_DEG,
+  width = 4096,
+): Promise<StitchOutput> {
   const frames: StitchFrame[] = await Promise.all(
     captured.map(async (f) => {
       const image = await createImageBitmap(f.preview);
@@ -31,7 +36,7 @@ export async function stitchPreviewFrames(captured: JobFrame[], width = 4096): P
         width: image.width,
         height: image.height,
         quat: f.quat,
-        focalPx: videoFocalPx(f.width, f.height) * (image.width / f.width),
+        focalPx: videoFocalPx(f.width, f.height, fovDeg) * (image.width / f.width),
       };
     }),
   );
@@ -45,8 +50,13 @@ export async function stitchPreviewFrames(captured: JobFrame[], width = 4096): P
 }
 
 /** Preview stitch → JPEG + coverage gaps (runs inside the stitch worker). */
-export async function renderPreview(captured: JobFrame[], targets: readonly Target[], width = 4096): Promise<PreviewRender> {
-  const out = await stitchPreviewFrames(captured, width);
+export async function renderPreview(
+  captured: JobFrame[],
+  targets: readonly Target[],
+  fovDeg = CAMERA_LONG_SIDE_FOV_DEG,
+  width = 4096,
+): Promise<PreviewRender> {
+  const out = await stitchPreviewFrames(captured, fovDeg, width);
   const gaps = findGaps(out, targets).map((g) => ({ id: g.target.id, yaw: g.yaw, pitch: g.pitch }));
   return { blob: await encodeEquirect(out), width: out.width, height: out.height, gaps, ms: out.ms };
 }

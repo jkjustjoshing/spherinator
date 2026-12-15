@@ -4,6 +4,7 @@ import { DEFAULT_GRID, type Target, buildTargets } from './capture/grid';
 import { PoseTracker, type PoseSample } from './capture/pose';
 import { assess, type Assessment } from './capture/assess';
 import { type CameraInfo, displayedCamera, grabFrame, startCamera } from './capture/camera';
+import { type Lens, lensFor } from './capture/lens';
 import { FrameEncoder } from './capture/encoder';
 import { CaptureSession } from './capture/session';
 import { Feedback } from './capture/feedback';
@@ -66,6 +67,8 @@ const encoder = new FrameEncoder();
 const feedback = new Feedback();
 const geo = new GeoWatcher();
 let camera: CameraInfo | null = null;
+/** This camera's calibrated lens (or the default), for the live overlay. */
+let lens: Lens = lensFor(undefined);
 let store: Store | null = null;
 let session = new CaptureSession(targets);
 let persistence: SessionPersistence | null = null;
@@ -84,6 +87,7 @@ initShareSheet();
 function deviceInfo(): SessionRecord['device'] {
   return {
     trackSettings: { ...(camera?.settings ?? {}) },
+    ...(camera ? { cameraLabel: camera.track.label } : {}),
     userAgent: navigator.userAgent,
     screen: { width: screen.width, height: screen.height, devicePixelRatio: devicePixelRatio },
   };
@@ -91,6 +95,7 @@ function deviceInfo(): SessionRecord['device'] {
 
 function newSession() {
   session = new CaptureSession(targets);
+  session.cameraLabel = camera?.track.label;
   namePrompted = false;
   attachPersistence();
 }
@@ -226,7 +231,7 @@ function frame() {
 }
 
 function render(pose: PoseSample, a: Assessment) {
-  const cam = displayedCamera(els.video);
+  const cam = displayedCamera(els.video, lens.fovDeg);
   const W = window.innerWidth;
   const H = window.innerHeight;
   const f = forwardOf(pose.q);
@@ -581,6 +586,8 @@ async function begin() {
   }
   try {
     camera = await startCamera(els.video);
+    lens = lensFor(camera.track.label);
+    session.cameraLabel = camera.track.label;
   } catch (err) {
     els.startErr.textContent = `Camera access failed: ${(err as Error).message}`;
     return;

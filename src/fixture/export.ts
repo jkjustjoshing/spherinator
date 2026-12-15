@@ -1,5 +1,6 @@
 import { zipSync, strToU8 } from 'fflate';
-import { APP_VERSION, CAPTURE, CAMERA_LONG_SIDE_FOV_DEG, SCHEMA_VERSION } from '../config';
+import { APP_VERSION, CAPTURE, SCHEMA_VERSION } from '../config';
+import { lensFor } from '../capture/lens';
 import type { GridConfig } from '../capture/grid';
 import type { CaptureSession } from '../capture/session';
 import type { Quat } from '../math/quat';
@@ -29,6 +30,7 @@ export async function buildFixtureZip(session: CaptureSession, ctx: ExportContex
   const first = frames[0];
   const fw = first?.width ?? 0;
   const fh = first?.height ?? 0;
+  const fov = lensFor(session.cameraLabel).fovDeg;
 
   const meta: FixtureMeta = {
     kind: 'spherinator-fixture',
@@ -49,9 +51,9 @@ export async function buildFixtureZip(session: CaptureSession, ctx: ExportContex
       trackSettings: { ...ctx.trackSettings },
       frameWidth: fw,
       frameHeight: fh,
-      longSideFovDeg: CAMERA_LONG_SIDE_FOV_DEG,
-      fovDeg: fw ? videoFovDeg(fw, fh) : { h: 0, v: 0 },
-      focalPx: fw ? videoFocalPx(fw, fh) : 0,
+      longSideFovDeg: fov,
+      fovDeg: fw ? videoFovDeg(fw, fh, fov) : { h: 0, v: 0 },
+      focalPx: fw ? videoFocalPx(fw, fh, fov) : 0,
     },
     yawZeroing: ctx.yawZeroing,
     conventions: CONVENTIONS,

@@ -48,6 +48,10 @@ const PRESETS: Record<string, Preset> = {
   'synthetic-clean': { seed: 1, handJitterDeg: 2, sensorNoiseDeg: 0, yawDriftDeg: 0, exposure: 0, fovError: 0 },
   'synthetic-noisy': { seed: 2, handJitterDeg: 2, sensorNoiseDeg: 0.7, yawDriftDeg: 0.25, exposure: 0, fovError: 0 },
   'synthetic-hard': { seed: 3, handJitterDeg: 3, sensorNoiseDeg: 1.2, yawDriftDeg: 0.4, exposure: 0.2, fovError: -0.03 },
+  // Other phones' lenses: a 24mm-equivalent main camera is ~11% wider than the
+  // assumed iPhone 16 FOV; a 28mm one ~8% narrower.
+  'synthetic-fov-wide': { seed: 4, handJitterDeg: 2, sensorNoiseDeg: 0.7, yawDriftDeg: 0.25, exposure: 0, fovError: 0.11 },
+  'synthetic-fov-narrow': { seed: 5, handJitterDeg: 2, sensorNoiseDeg: 0.7, yawDriftDeg: 0.25, exposure: 0, fovError: -0.08 },
 };
 
 const FRAME_W = 1512; // portrait 3:4, half of iPhone 16 full res, keeps fixtures small

@@ -4,6 +4,7 @@
  * (iOS suspends backgrounded pages, so the app must stay open).
  */
 import type { CaptureSession } from '../capture/session';
+import { recordLensSample } from '../capture/lens';
 import { renderRefinedInWorker } from '../stitch/client';
 import type { Store } from '../storage/db';
 import type { CachedOutput, Outputs } from './outputs';
@@ -105,12 +106,19 @@ export class RefineJobs extends EventTarget {
         signal,
       );
       signal.throwIfAborted();
+      // Calibrate this camera's lens so the next preview and live overlay start from it.
+      recordLensSample(sess.cameraLabel, r.fovDeg, {
+        frames: sess.frames.size,
+        pairsMatched: r.metrics.pairsMatched ?? 0,
+        reprojMedianDeg: r.metrics.reprojMedianDeg ?? Infinity,
+      });
       const saved = await this.outputs
         .save(sess.id, 'refined', r.blob, r.width, r.height, {
           ...r.metrics,
           gaps,
           quats: r.quats,
           focalScale: r.focalScale,
+          fovDeg: r.fovDeg,
         })
         .then(
           () => true,

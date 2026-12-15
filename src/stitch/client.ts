@@ -2,6 +2,7 @@
  * Main-thread side of the stitch worker (see stitch.worker.ts).
  */
 import type { CaptureSession } from '../capture/session';
+import { lensFor } from '../capture/lens';
 import type { Phase, RefinedRender } from './final';
 import type { PreviewRender } from './preview/session';
 import type { JobFrame } from './job';
@@ -51,7 +52,11 @@ function run<T>(
 
 /** Sensor-pose preview stitch (4096 wide) + coverage gaps. */
 export function stitchPreviewInWorker(sess: CaptureSession, width = 4096, signal?: AbortSignal): Promise<PreviewRender> {
-  return run({ kind: 'preview', frames: jobFrames(sess), targets: [...sess.targets], width }, undefined, signal);
+  return run(
+    { kind: 'preview', frames: jobFrames(sess), targets: [...sess.targets], lens: lensFor(sess.cameraLabel), width },
+    undefined,
+    signal,
+  );
 }
 
 /** Full refined render (8192 wide). */
@@ -61,5 +66,5 @@ export function renderRefinedInWorker(
   width = 8192,
   signal?: AbortSignal,
 ): Promise<RefinedRender> {
-  return run({ kind: 'refined', frames: jobFrames(sess), width }, onProgress, signal);
+  return run({ kind: 'refined', frames: jobFrames(sess), lens: lensFor(sess.cameraLabel), width }, onProgress, signal);
 }

@@ -87,6 +87,7 @@ export async function loadSession(
   const session = new Session(buildTargets(record.grid), {
     id: record.id,
     createdAt: record.createdAt,
+    cameraLabel: record.device.cameraLabel,
     frames: frames.map(({ sessionId: _s, schemaVersion: _v, appVersion: _a, ...f }) => f),
   });
   return { record, session };

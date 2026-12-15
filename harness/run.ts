@@ -105,7 +105,7 @@ async function main() {
   const server = await createServer({ server: { port: 5199, strictPort: false }, logLevel: 'error' });
   await server.listen();
   const url = server.resolvedUrls!.local[0]!;
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH, args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const page = await browser.newPage();
   page.on('console', (m) => {
     if (m.type() === 'error') console.error('[page]', m.text());

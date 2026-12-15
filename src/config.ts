@@ -34,5 +34,8 @@ export const CAPTURE = {
  *   indoor-1 (near objects): ×1.067 → 63.9°, biased: pivoting around the body
  *     instead of the lens adds parallax that BA absorbs as a longer focal.
  * Use the far-scene value. Refinement still solves focal per session.
+ *
+ * Only the starting guess: other phones' lenses differ by ~±10%. capture/lens.ts
+ * stores each refinement's solved FOV per camera and uses that instead.
  */
 export const CAMERA_LONG_SIDE_FOV_DEG = 66.4;

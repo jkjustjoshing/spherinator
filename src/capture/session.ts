@@ -25,12 +25,15 @@ export class CaptureSession {
   readonly id: string;
   readonly createdAt: number;
   readonly frames = new Map<string, CapturedFrame>();
+  /** MediaStreamTrack label of the camera that took the frames (keys the lens calibration). */
+  cameraLabel?: string;
 
   constructor(
     readonly targets: readonly Target[],
-    init?: { id: string; createdAt: number; frames?: Iterable<CapturedFrame> },
+    init?: { id: string; createdAt: number; frames?: Iterable<CapturedFrame>; cameraLabel?: string },
   ) {
     this.id = init?.id ?? crypto.randomUUID();
+    this.cameraLabel = init?.cameraLabel;
     this.createdAt = init?.createdAt ?? Date.now();
     for (const f of init?.frames ?? []) this.frames.set(f.targetId, f);
   }

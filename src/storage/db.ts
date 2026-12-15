@@ -55,6 +55,8 @@ export interface SessionRecord {
   bytes: number;
   device: {
     trackSettings: Record<string, unknown>;
+    /** MediaStreamTrack label (absent on sessions saved before it was recorded). */
+    cameraLabel?: string;
     userAgent: string;
     screen: { width: number; height: number; devicePixelRatio: number };
   };
