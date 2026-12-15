@@ -695,7 +695,19 @@ startAnalytics();
 updateCounts();
 requestAnimationFrame(frame);
 setupPwa(() => !armed || session.frames.size === 0);
-void initStorage().then(() =>
-  // No cross-reload resume: a reload on #/capture lands on the list.
-  router.start((r) => (!r || r.name === 'capture' ? { name: 'list' } : r)),
-);
+void initStorage()
+  .then(() =>
+    // No cross-reload resume: a reload on #/capture lands on the list.
+    router.start((r) => (!r || r.name === 'capture' ? { name: 'list' } : r)),
+  )
+  .finally(hideSplash);
+
+/** Fade out the inline splash from index.html once the first screen has painted. */
+function hideSplash() {
+  const splash = document.getElementById('splash');
+  if (!splash) return;
+  requestAnimationFrame(() => {
+    splash.classList.add('hide');
+    setTimeout(() => splash.remove(), 400);
+  });
+}

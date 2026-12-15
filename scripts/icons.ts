@@ -7,9 +7,11 @@
  * manifest and iOS use. Full-bleed variants have no rounded corners (iOS and
  * Android apply their own mask); the maskable one keeps the artwork inside
  * the central safe zone. Also renders public/og-image.png, the 1200x630
- * social share card referenced by the Open Graph / Twitter meta tags.
+ * social share card referenced by the Open Graph / Twitter meta tags, and the
+ * iOS launch screens (public/splash/), whose <link> tags it writes into
+ * index.html between the SPLASH markers.
  */
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { chromium } from '@playwright/test';
 
 const BG_TOP = '#f4faf6';
@@ -73,6 +75,43 @@ function shareCard(): string {
 </div>`;
 }
 
+/**
+ * iOS shows apple-touch-startup-image while a home-screen app launches; it only
+ * uses one whose media query matches the device exactly. Portrait only (the
+ * manifest locks orientation). CSS width, height, device pixel ratio.
+ */
+const SPLASH_DEVICES: [number, number, number][] = [
+  [440, 956, 3], // iPhone 16 Pro Max
+  [402, 874, 3], // iPhone 16 Pro
+  [430, 932, 3], // iPhone 14 Pro Max, 15 Plus/Pro Max, 16 Plus
+  [393, 852, 3], // iPhone 14 Pro, 15, 15 Pro, 16
+  [428, 926, 3], // iPhone 12/13 Pro Max, 14 Plus
+  [390, 844, 3], // iPhone 12, 13, 14, 16e
+  [375, 812, 3], // iPhone X, XS, 11 Pro, 12/13 mini
+  [414, 896, 3], // iPhone XS Max, 11 Pro Max
+  [414, 896, 2], // iPhone XR, 11
+  [414, 736, 3], // iPhone 6/7/8 Plus
+  [375, 667, 2], // iPhone 6/7/8, SE 2/3
+  [320, 568, 2], // iPhone SE 1
+  [1024, 1366, 2], // iPad Pro 12.9"/13"
+  [834, 1194, 2], // iPad Pro 11"
+  [820, 1180, 2], // iPad Air 10.9"
+  [810, 1080, 2], // iPad 10.2"
+  [768, 1024, 2], // iPad mini, older iPads
+  [744, 1133, 2], // iPad mini 6
+];
+
+/** Launch screen matching the in-page splash in index.html: icon over the name. */
+function splashScreen(w: number, h: number): string {
+  const size = Math.round(Math.min(w, h) * 0.3);
+  const icon = svg({ rounded: true }).replace('<svg ', `<svg width="${size}" height="${size}" `);
+  return `<div style="width:${w}px;height:${h}px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;
+    background:#e9f1ec;color:#13261d;
+    font:700 ${Math.round(size * 0.23)}px/1 -apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,system-ui,sans-serif;letter-spacing:-0.02em">
+  <div style="filter:drop-shadow(0 16px 32px rgba(20,45,32,0.18))">${icon}</div>Spherinator
+</div>`;
+}
+
 /** ICO container holding a single PNG image. */
 function ico(png: Buffer, size: number): Buffer {
   const head = Buffer.alloc(22);
@@ -90,7 +129,8 @@ function ico(png: Buffer, size: number): Buffer {
   return Buffer.concat([head, png]);
 }
 
-const browser = await chromium.launch();
+// CHROMIUM_PATH: use a preinstalled browser when Playwright's own isn't downloaded.
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const page = await browser.newPage();
 async function render(markup: string, size: number): Promise<Buffer> {
   await page.setViewportSize({ width: size, height: size });
@@ -111,5 +151,25 @@ await page.setViewportSize({ width: 1200, height: 630 });
 await page.setContent(`<html><body style="margin:0">${shareCard()}</body></html>`);
 writeFileSync('public/og-image.png', await page.screenshot({ clip: { x: 0, y: 0, width: 1200, height: 630 } }));
 writeFileSync('public/favicon.ico', ico(await render(svg({ rounded: true }), 32), 32));
+
+mkdirSync('public/splash', { recursive: true });
+const links: string[] = [];
+for (const [w, h, dpr] of SPLASH_DEVICES) {
+  const file = `splash/apple-splash-${w * dpr}x${h * dpr}.png`;
+  // Device scale is fixed per context, so render each size in its own.
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: dpr });
+  const p = await ctx.newPage();
+  await p.setContent(`<html><body style="margin:0">${splashScreen(w, h)}</body></html>`);
+  writeFileSync(`public/${file}`, await p.screenshot());
+  await ctx.close();
+  links.push(
+    `    <link rel="apple-touch-startup-image" href="/${file}" media="(device-width: ${w}px) and (device-height: ${h}px) and (-webkit-device-pixel-ratio: ${dpr}) and (orientation: portrait)" />`,
+  );
+}
+const html = readFileSync('index.html', 'utf8');
+const block = /(<!-- SPLASH:START[^>]*-->\n)[\s\S]*?(\s*<!-- SPLASH:END -->)/;
+if (!block.test(html)) throw new Error('index.html is missing the SPLASH markers');
+writeFileSync('index.html', html.replace(block, `$1${links.join('\n')}$2`));
+
 await browser.close();
-console.log('icons and share card written to public/');
+console.log('icons, share card and iOS launch screens written to public/');
